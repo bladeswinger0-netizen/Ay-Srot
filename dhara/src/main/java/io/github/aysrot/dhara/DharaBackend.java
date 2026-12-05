@@ -7,10 +7,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.schabi.newpipe.extractor.InfoItem;
+import org.schabi.newpipe.extractor.ListExtractor.InfoItemsPage;
 import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.NewPipe;
 import org.schabi.newpipe.extractor.channel.ChannelInfo;
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem;
 import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
@@ -32,11 +35,14 @@ import io.github.aysrot.core.ResolveException.Kind;
 import io.github.aysrot.core.Resolved;
 import io.github.aysrot.core.Track;
 import io.github.aysrot.core.VideoId;
+import io.github.aysrot.core.PlaylistRef;
 import io.github.aysrot.core.VideoSource;
 
 /** In-process backend built on NewPipeExtractor. */
 public final class DharaBackend implements Backend {
     private static final String WATCH = "https://www.youtube.com/watch?v=";
+    private static final java.util.regex.Pattern PLAYLIST_ID =
+            java.util.regex.Pattern.compile("(?:[?&]list=|/playlist/)([A-Za-z0-9_-]{10,64})");
 
     /** Initialises the extractor's process-wide state. */
     public DharaBackend() {
@@ -103,6 +109,121 @@ public final class DharaBackend implements Backend {
             throw e;
         } catch (IOException | ExtractionException e) {
             throw wrap(e);
+        }
+    }
+
+
+    /** Lists public playlists from a channel's native Playlists tab. */
+    @Override public List<PlaylistRef> channelPlaylists(String channelId, int limit)
+            throws ResolveException {
+        try {
+            String url = "https://www.youtube.com/channel/" + channelId;
+            ChannelInfo channel = ChannelInfo.getInfo(ServiceList.YouTube, url);
+            ListLinkHandler playlistsTab = null;
+
+            for (ListLinkHandler tab : channel.getTabs()) {
+                String tabUrl = tab.getUrl() == null ? "" :
+                        tab.getUrl().toLowerCase(java.util.Locale.ROOT);
+                if (tabUrl.contains("/playlists")) {
+                    playlistsTab = tab;
+                    break;
+                }
+            }
+
+            if (playlistsTab == null) {
+                throw new ResolveException(Kind.UNAVAILABLE,
+                        "This channel has no public playlists tab");
+            }
+
+            int max = Math.max(1, limit);
+            List<PlaylistRef> out = new ArrayList<>();
+            ChannelTabInfo page = ChannelTabInfo.getInfo(ServiceList.YouTube, playlistsTab);
+
+            appendPlaylists(out, page.getRelatedItems(), max);
+            org.schabi.newpipe.extractor.Page next = page.getNextPage();
+
+            while (out.size() < max && next != null) {
+                InfoItemsPage<InfoItem> more =
+                        ChannelTabInfo.getMoreItems(ServiceList.YouTube, playlistsTab, next);
+                appendPlaylists(out, more.getItems(), max);
+                next = more.getNextPage();
+            }
+            return out;
+        } catch (ResolveException e) {
+            throw e;
+        } catch (IOException | ExtractionException e) {
+            throw wrap(e);
+        }
+    }
+
+    private static void appendPlaylists(List<PlaylistRef> out,
+            List<InfoItem> items, int max) {
+        for (InfoItem item : items) {
+            if (out.size() >= max) break;
+            if (!(item instanceof PlaylistInfoItem)) continue;
+
+            PlaylistInfoItem playlist = (PlaylistInfoItem) item;
+            String url = playlist.getUrl();
+            if (url == null) continue;
+
+            java.util.regex.Matcher match = PLAYLIST_ID.matcher(url);
+            if (!match.find()) continue;
+
+            String id = match.group(1);
+            boolean duplicate = false;
+            for (PlaylistRef existing : out) {
+                if (existing.id.equals(id)) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate) {
+                out.add(new PlaylistRef(id, playlist.getName(),
+                        playlist.getStreamCount()));
+            }
+        }
+    }
+
+    /** Loads a public playlist and follows continuation pages up to the requested limit. */
+    @Override public List<Track> playlistVideos(String playlistId, int limit)
+            throws ResolveException {
+        try {
+            int max = Math.max(1, limit);
+            String url = "https://www.youtube.com/playlist?list=" + playlistId;
+            PlaylistInfo page = PlaylistInfo.getInfo(ServiceList.YouTube, url);
+
+            List<Track> out = new ArrayList<>();
+            appendPlaylistTracks(out, page.getRelatedItems(), max);
+            org.schabi.newpipe.extractor.Page next = page.getNextPage();
+
+            while (out.size() < max && next != null) {
+                InfoItemsPage<StreamInfoItem> more =
+                        PlaylistInfo.getMoreItems(ServiceList.YouTube, url, next);
+                appendPlaylistTracks(out, more.getItems(), max);
+                next = more.getNextPage();
+            }
+            return out;
+        } catch (ResolveException e) {
+            throw e;
+        } catch (IOException | ExtractionException e) {
+            throw wrap(e);
+        }
+    }
+
+    private static void appendPlaylistTracks(List<Track> out,
+            List<StreamInfoItem> items, int max) {
+        for (StreamInfoItem stream : items) {
+            if (out.size() >= max) break;
+            try {
+                out.add(new Track(VideoId.parse(stream.getUrl()),
+                        stream.getName(), stream.getUploaderName(),
+                        stream.getDuration(), stream.getViewCount(),
+                        uploadDate(stream.getUploadDate(),
+                                stream.getTextualUploadDate()),
+                        channelId(stream.getUploaderUrl())));
+            } catch (ResolveException | RuntimeException skip) {
+                // Skip malformed or non-video playlist entries.
+            }
         }
     }
 
