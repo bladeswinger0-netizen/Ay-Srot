@@ -30,7 +30,7 @@ jobs:
         with: { gradle-version: '9.6.0' }
       - name: Compile the libraries and build the Android APK
         run: gradle :core:jar :dhara:jar :app:assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: drishya-apk
           path: app/build/outputs/apk/debug/*.apk
