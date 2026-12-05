@@ -1,0 +1,6 @@
+# Opens a pull request when a new extractor release appears; CI then tests it.
+version: 2
+updates:
+  - { package-ecosystem: pip, directory: /setu, schedule: { interval: daily } }
+  - { package-ecosystem: gradle, directory: /, schedule: { interval: daily } }
+  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly } }

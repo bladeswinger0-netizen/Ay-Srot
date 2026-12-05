@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>AY+ Drishya</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <img src="/icon.svg" alt="" width="34" height="34">
+  <div class="brand"><small>A² presents</small><b>AY+ Drishya</b></div>
+  <form id="search" role="search">
+    <input id="q" type="search" placeholder="Search online" maxlength="200" aria-label="Search" autocomplete="off" list="recent">
+    <datalist id="recent"></datalist>
+    <button aria-label="Search">Search</button>
+  </form>
+</header>
+<main>
+  <section id="player" hidden>
+    <div id="stage">
+      <video id="video" playsinline></video>
+      <audio id="audio" preload="auto"></audio>
+      <div id="controls">
+        <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
+        <div class="bar">
+          <button id="toggle" aria-label="Play or pause">▶</button>
+          <button id="back" aria-label="Back 10 seconds">−10</button>
+          <button id="forward" aria-label="Forward 10 seconds">+10</button>
+          <span id="time">0:00</span>
+          <button id="next" aria-label="Next video">Next</button>
+          <button id="full" aria-label="Full screen">⛶</button>
+        </div>
+      </div>
+    </div>
+    <div id="mini">
+      <button id="expand"></button>
+      <button id="miniToggle" aria-label="Play or pause">▶</button>
+      <button id="close" aria-label="Close player">✕</button>
+    </div>
+    <div id="details">
+      <h1 id="title"></h1>
+      <div class="chips">
+        <button id="channel"></button>
+        <button id="follow"></button>
+        <button id="save"></button>
+      </div>
+      <div class="chips">
+        <select id="quality" aria-label="Quality"></select>
+        <select id="speed" aria-label="Speed"></select>
+        <select id="sleep" aria-label="Sleep timer">
+          <option value="0">Sleep off</option><option value="15">Sleep 15 min</option>
+          <option value="30">Sleep 30 min</option><option value="60">Sleep 60 min</option>
+        </select>
+        <button id="autoplay"></button>
+        <button id="loop"></button>
+        <button id="pip">Pop out</button>
+      </div>
+      <details><summary>About</summary><p id="about"></p></details>
+    </div>
+  </section>
+  <h2 id="heading"></h2>
+  <p id="status" role="status"></p>
+  <ul id="list"></ul>
+  <div id="tools" class="chips" hidden>
+    <button id="export">Back up my library</button>
+    <button id="import">Restore backup</button>
+    <button id="wipe">Clear history</button>
+    <input id="file" type="file" accept="application/json" hidden>
+  </div>
+</main>
+<nav>
+  <button data-view="home">Home</button>
+  <button data-view="follows">Following</button>
+  <button data-view="queue">Queue</button>
+  <button data-view="saved">Saved</button>
+  <button data-view="history">History</button>
+</nav>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import json, os, sys, tempfile, threading, unittest, urllib.error, urllib.request
+from urllib.parse import unquote
+HERE = os.path.dirname(__file__)
+sys.path[:0] = [os.path.join(HERE, "fake"), os.path.join(HERE, "..")]
+from srot_setu import server  # noqa: E402
+
+TOKEN = "test-token-0123456789"
+
+
+class ServerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = server.make_server(TOKEN, port=0)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.srv.server_port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        cls.srv.server_close()
+
+    def get(self, path, token=TOKEN):
+        req = urllib.request.Request(self.base + path, headers={"Authorization": f"Bearer {token}"})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, r.headers, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, ""
+
+    def test_needs_token(self):
+        self.assertEqual(self.get("/health", token="wrong")[0], 401)
+
+    def test_rejects_urls_and_bad_ids(self):
+        for bad in ("short", "https://evil.test", "../../etc/pw"):
+            self.assertEqual(self.get("/resolve?id=" + bad)[0], 400)
+
+    def test_search_escapes_separators(self):
+        lines = self.get("/search?q=x")[2].splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual([unquote(f) for f in lines[0].split("\t")],
+                         ["T", "abcdefghijk", "गीत\tTab & 100%", "A\nB", "61"])
+
+    def test_only_direct_audio(self):
+        body = self.get("/resolve?id=abcdefghijk")[2]
+        self.assertEqual(sum(l.startswith("S\t") for l in body.splitlines()), 2)
+
+    def test_typed_error(self):
+        status, headers, _ = self.get("/resolve?id=privatevid0")
+        self.assertEqual((status, headers["X-Srot-Error"]), (502, "UNAVAILABLE"))
+
+    def test_bot_check_is_blocked(self):
+        self.assertEqual(server.classify("Sign in to confirm you're not a bot"), "BLOCKED")
+
+    def test_app_shell_is_public_but_api_is_not(self):
+        self.assertEqual(self.get("/", token="")[0], 200)
+        self.assertEqual(self.get("/api/search?q=x", token="")[0], 401)
+        self.assertEqual(self.get("/../server.py", token="")[0], 401)
+
+    def test_watch_lists_qualities(self):
+        data = json.loads(self.get("/api/watch?id=abcdefghijk")[2])
+        self.assertEqual([(v["height"], v["hasAudio"]) for v in data["videos"]], [(720, False), (360, True)])
+        self.assertTrue(data["audio"].startswith("https://x.test/a"))
+
+    def test_foreign_host_refused(self):
+        req = urllib.request.Request(self.base + "/", headers={"Host": "evil.test"})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(req)
+        self.assertEqual(caught.exception.code, 403)
+        caught.exception.close()
+
+    def test_repeat_requests_are_cached_unless_fresh(self):
+        server._cache.clear()
+        calls = []
+        original = server.yt_dlp.YoutubeDL.extract_info
+
+        def counting(ydl, url, download=False):
+            calls.append(url)
+            return original(ydl, url, download)
+
+        server.yt_dlp.YoutubeDL.extract_info = counting
+        try:
+            for suffix in ("", "", "&fresh=1"):
+                self.assertEqual(self.get("/api/watch?id=cachedvideo" + suffix)[0], 200)
+        finally:
+            server.yt_dlp.YoutubeDL.extract_info = original
+        self.assertEqual(len(calls), 2)
+
+    def test_token_persists_and_is_private(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "sub", "token")
+            first = server.load_token(path)
+            self.assertEqual(server.load_token(path), first)
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+
+    def test_install_files_served(self):
+        for path in ("/sw.js", "/icon.svg", "/manifest.webmanifest"):
+            self.assertEqual(self.get(path, token="")[0], 200, path)
+
+    def test_weak_token_refused(self):
+        with self.assertRaises(ValueError):
+            server.make_server("short")
+
+
+if __name__ == "__main__":
+    unittest.main()

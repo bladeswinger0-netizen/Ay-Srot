@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.aysrot.drishya;
+
+import android.content.Intent;
+
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Player;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.session.MediaSession;
+import androidx.media3.session.MediaSessionService;
+
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Holds the player so sound continues with the screen off or the app in the background. */
+public final class PlaybackService extends MediaSessionService {
+    private MediaSession session;
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        ExoPlayer player = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new StreamFactory())
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(C.USAGE_MEDIA)
+                        .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                        .build(), true)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .setSeekBackIncrementMs(10_000)
+                .setSeekForwardIncrementMs(10_000)
+                .build();
+        session = new MediaSession.Builder(this, player).setCallback(new MediaSession.Callback() {
+            @Override
+            public ListenableFuture<List<MediaItem>> onAddMediaItems(
+                    MediaSession s, MediaSession.ControllerInfo controller, List<MediaItem> items) {
+                List<MediaItem> out = new ArrayList<>();
+                // Only this app may choose what is played.
+                if (controller.getPackageName().equals(getPackageName())) {
+                    for (MediaItem item : items) {
+                        out.add(item.buildUpon().setUri(item.requestMetadata.mediaUri).build());
+                    }
+                }
+                return Futures.immediateFuture(out);
+            }
+        }).build();
+    }
+
+    @Override
+    public MediaSession onGetSession(MediaSession.ControllerInfo controller) {
+        return session;
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        Player player = session.getPlayer();
+        if (!player.getPlayWhenReady() || player.getMediaItemCount() == 0) stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        session.getPlayer().release();
+        session.release();
+        session = null;
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.aysrot.core;
+
+import java.util.*;
+import java.util.concurrent.atomic.*;
+import io.github.aysrot.core.ResolveException.Kind;
+
+/** Dependency-free tests. With SROT_URL and SROT_TOKEN set, also talks to a real Setu server. */
+public final class CoreTest {
+    static int checks;
+    static void check(boolean ok, String what) {
+        checks++;
+        if (!ok) throw new AssertionError(what);
+    }
+
+    static final class Fake implements Backend {
+        final String name; final AtomicInteger calls = new AtomicInteger();
+        volatile long delayMs; volatile Kind fail; volatile String url = "https://x.test/a";
+        Fake(String name) { this.name = name; }
+        public String name() { return name; }
+        public List<Track> search(String q, int n) throws ResolveException {
+            act(); return Collections.singletonList(new Track("abcdefghijk", name, "", 1));
+        }
+        public Resolved resolve(String id) throws ResolveException {
+            act();
+            return new Resolved(new Track(id, "t", "a", 1),
+                    Collections.singletonList(new AudioSource(url, "audio/webm", 128, null)), name);
+        }
+        void act() throws ResolveException {
+            calls.incrementAndGet();
+            try { Thread.sleep(delayMs); } catch (InterruptedException e) { throw new ResolveException(Kind.NETWORK, "cancelled"); }
+            if (fail != null) throw new ResolveException(fail, name + " failed");
+        }
+    }
+
+    static Kind kindOf(SrotEngine e, String id) {
+        try { e.resolve(id); return null; } catch (ResolveException x) { return x.kind; }
+    }
+
+    public static void main(String[] args) throws Exception {
+        AtomicLong now = new AtomicLong(1_800_000_000_000L);
+        String id = "abcdefghijk";
+
+        for (String ok : new String[]{id, "https://youtu.be/" + id, "https://music.youtube.com/watch?v=" + id + "&x=1",
+                "https://www.youtube.com/shorts/" + id}) check(VideoId.parse(ok).equals(id), ok);
+        for (String bad : new String[]{null, "", "--exec=rm", "https://evil.test/watch?v=" + id,
+                "https://youtube.com.evil.test/watch?v=" + id, "file:///etc/passwd"}) {
+            try { VideoId.parse(bad); check(false, "accepted " + bad); }
+            catch (ResolveException e) { check(e.kind == Kind.BAD_INPUT, "kind"); }
+        }
+
+        Fake a = new Fake("a"), b = new Fake("b");
+        a.fail = Kind.BROKEN;
+        try (SrotEngine e = new SrotEngine(Arrays.asList(a, b), 5_000, 10_000, now::get)) {
+            check(e.resolve(id).backend.equals("b"), "failover");
+            e.resolve(id);
+            check(b.calls.get() == 1, "cached");
+            e.invalidate(id);
+            e.resolve(id);
+            check(b.calls.get() == 2, "invalidate");
+            check(a.calls.get() == 1, "healthy backend now ranked first");
+        }
+
+        Fake slow = new Fake("slow"), fast = new Fake("fast");
+        slow.delayMs = 3_000;
+        try (SrotEngine e = new SrotEngine(Arrays.asList(slow, fast), 50, 10_000, now::get)) {
+            long start = System.nanoTime();
+            check(e.resolve(id).backend.equals("fast"), "hedge");
+            check((System.nanoTime() - start) < 2_000_000_000L, "hedge is quick");
+        }
+
+        Fake only = new Fake("only");
+        only.delayMs = 3_000;
+        try (SrotEngine e = new SrotEngine(Collections.singletonList(only), 50, 100, now::get)) {
+            check(kindOf(e, id) == Kind.TIMEOUT, "timeout");
+        }
+
+        Fake x = new Fake("x"), y = new Fake("y");
+        x.fail = Kind.BROKEN;
+        y.fail = Kind.BROKEN;
+        try (SrotEngine e = new SrotEngine(Arrays.asList(x, y), 5_000, 10_000, now::get)) {
+            for (int i = 0; i < 3; i++) kindOf(e, id);
+            y.fail = null;
+            now.addAndGet(31_000);
+            check(e.resolve(id).backend.equals("y"), "recovers after cooldown");
+        }
+
+        Fake exp = new Fake("exp");
+        exp.url = "https://x.test/a?expire=" + (now.get() / 1000 + 600);
+        try (SrotEngine e = new SrotEngine(Collections.singletonList(exp), 50, 5_000, now::get)) {
+            e.resolve(id);
+            now.addAndGet(299_000); e.resolve(id);
+            check(exp.calls.get() == 1, "still fresh");
+            now.addAndGet(2_000); e.resolve(id);
+            check(exp.calls.get() == 2, "refreshed before URL expiry");
+        }
+
+        Fake once = new Fake("once");
+        once.delayMs = 200;
+        try (SrotEngine e = new SrotEngine(Collections.singletonList(once), 50, 5_000, now::get)) {
+            Thread[] t = new Thread[8];
+            for (int i = 0; i < t.length; i++) (t[i] = new Thread(() -> kindOf(e, id))).start();
+            for (Thread th : t) th.join();
+            check(once.calls.get() == 1, "de-duplicated");
+        }
+
+        Resolved r = new Resolved(new Track(id, "", "", 0), Arrays.asList(
+                new AudioSource("u1", "", 48, null), new AudioSource("u2", "", 160, null)), "z");
+        check(r.best(128).url.equals("u1") && r.best(320).url.equals("u2") && r.best(10).url.equals("u1"), "quality");
+
+        Resolved v = new Resolved(new Track(id, "", "", 0), r.sources, Arrays.asList(
+                new VideoSource("silent360", 360, false, null), new VideoSource("muxed360", 360, true, null),
+                new VideoSource("hd", 1080, false, null), new VideoSource("later", 1080, false, null)), "z");
+        check(v.videos.size() == 2 && v.videos.get(0).url.equals("hd"), "one per height, tallest first");
+        check(v.video(720).url.equals("muxed360") && v.video(100).url.equals("muxed360") && v.video(2160).url.equals("hd"), "pick video");
+        check(new Resolved(v.track, Collections.<AudioSource>emptyList(), v.videos, "z").videos.size() == 1, "silent needs audio");
+
+        String url = System.getenv("SROT_URL");
+        if (url != null) {
+            SetuBackend s = new SetuBackend(url, System.getenv("SROT_TOKEN"));
+            Track t = s.search("x y&z", 5).get(0);
+            check(t.title.equals("गीत\tTab & 100%") && t.artist.equals("A\nB"), "wire text");
+            Resolved real = s.resolve(id);
+            check(real.sources.size() == 2 && real.track.title.equals("Song + one"), "wire resolve");
+            check(real.sources.get(0).url.equals("https://x.test/a?expire=4000000000&sig=a%3Db+c"), "url unchanged");
+            check(real.sources.get(0).headers.get("User-Agent").equals("UA/1.0 (x; y)"), "headers");
+            check(real.videos.size() == 2 && real.videos.get(0).height == 720 && !real.videos.get(0).hasAudio
+                    && real.videos.get(1).hasAudio, "wire video");
+            try { s.resolve("privatevid0"); check(false, "private"); }
+            catch (ResolveException e) { check(e.kind == Kind.UNAVAILABLE, "typed over wire"); }
+            try { new SetuBackend(url, "wrong").search("x", 1); check(false, "auth"); }
+            catch (ResolveException e) { check(e.kind == Kind.BLOCKED, "auth kind"); }
+        }
+        System.out.println("PASS " + checks + " checks" + (url != null ? " (with live Setu bridge)" : ""));
+    }
+}

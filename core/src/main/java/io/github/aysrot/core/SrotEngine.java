@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package io.github.aysrot.core;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import io.github.aysrot.core.ResolveException.Kind;
+
+/**
+ * Routes requests across backends: healthiest first, a hedged second attempt when the first is
+ * slow or fails, a circuit breaker, expiry-aware caching and de-duplication of identical calls.
+ * Calls block; run them off the UI thread.
+ */
+public final class SrotEngine implements AutoCloseable {
+    private static final int CACHE_SIZE = 200;
+    private static final long DEFAULT_TTL_MS = 10 * 60_000, EXPIRY_MARGIN_MS = 5 * 60_000;
+    private static final Pattern EXPIRE = Pattern.compile("[?&/]expire[=/](\\d{9,11})");
+
+    private interface Call<T> { T on(Backend b) throws ResolveException; }
+
+    private static final class Cached {
+        final Resolved value;
+        final long expiresAt;
+        Cached(Resolved value, long expiresAt) { this.value = value; this.expiresAt = expiresAt; }
+    }
+
+    private final List<Backend> backends;
+    private final Map<Backend, Health> health = new LinkedHashMap<>();
+    private final long hedgeDelayMs, timeoutMs;
+    private final LongSupplier clock;
+    private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "srot");
+        t.setDaemon(true);
+        return t;
+    });
+    private final Map<String, FutureTask<Resolved>> inFlight = new ConcurrentHashMap<>();
+    private final Map<String, Cached> cache = Collections.synchronizedMap(
+            new LinkedHashMap<String, Cached>(16, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, Cached> e) {
+                    return size() > CACHE_SIZE;
+                }
+            });
+
+    public SrotEngine(List<Backend> backends) {
+        this(backends, 2_500, 30_000, System::currentTimeMillis);
+    }
+
+    public SrotEngine(List<Backend> backends, long hedgeDelayMs, long timeoutMs, LongSupplier clock) {
+        if (backends.isEmpty()) throw new IllegalArgumentException("At least one backend is required");
+        this.backends = new ArrayList<>(backends);
+        this.hedgeDelayMs = hedgeDelayMs;
+        this.timeoutMs = timeoutMs;
+        this.clock = clock;
+        for (Backend b : backends) health.put(b, new Health(clock));
+    }
+
+    public List<Track> search(String query, int limit) throws ResolveException {
+        if (query == null || query.trim().isEmpty() || query.length() > 200) {
+            throw new ResolveException(Kind.BAD_INPUT, "Search text must be 1 to 200 characters");
+        }
+        int n = Math.max(1, Math.min(limit, 50));
+        return route(b -> b.search(query.trim(), n));
+    }
+
+    public Resolved resolve(String idOrLink) throws ResolveException {
+        String id = VideoId.parse(idOrLink);
+        Cached hit = cache.get(id);
+        if (hit != null && clock.getAsLong() < hit.expiresAt) return hit.value;
+
+        FutureTask<Resolved> mine = new FutureTask<>(() -> {
+            Resolved r = route(b -> {
+                Resolved out = b.resolve(id);
+                if (out == null || (out.sources.isEmpty() && out.videos.isEmpty())) {
+                    throw new ResolveException(Kind.BROKEN, b.name() + " returned nothing playable");
+                }
+                return out;
+            });
+            cache.put(id, new Cached(r, expiryOf(r)));
+            return r;
+        });
+        FutureTask<Resolved> running = inFlight.putIfAbsent(id, mine);
+        if (running == null) {
+            try { mine.run(); } finally { inFlight.remove(id, mine); }
+            running = mine;
+        }
+        try {
+            return running.get();
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof ResolveException) throw (ResolveException) e.getCause();
+            throw new ResolveException(Kind.BROKEN, "Unexpected failure", e.getCause());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ResolveException(Kind.TIMEOUT, "Interrupted", e);
+        }
+    }
+
+    /** Call when the player gets HTTP 403/410 for a resolved URL, then resolve again. */
+    public void invalidate(String idOrLink) throws ResolveException {
+        cache.remove(VideoId.parse(idOrLink));
+    }
+
+    private long expiryOf(Resolved r) {
+        long now = clock.getAsLong(), earliest = Long.MAX_VALUE;
+        for (AudioSource s : r.sources) {
+            Matcher m = EXPIRE.matcher(s.url);
+            if (m.find()) earliest = Math.min(earliest, Long.parseLong(m.group(1)) * 1000 - EXPIRY_MARGIN_MS);
+        }
+        for (VideoSource v : r.videos) {
+            Matcher m = EXPIRE.matcher(v.url);
+            if (m.find()) earliest = Math.min(earliest, Long.parseLong(m.group(1)) * 1000 - EXPIRY_MARGIN_MS);
+        }
+        return earliest == Long.MAX_VALUE ? now + DEFAULT_TTL_MS : earliest;
+    }
+
+    private List<Backend> ranked() {
+        List<Backend> up = new ArrayList<>();
+        for (Backend b : backends) if (health.get(b).available()) up.add(b);
+        // If every breaker is open, still try rather than failing without an attempt.
+        if (up.isEmpty()) up.addAll(backends);
+        // Scores are copied first so concurrent updates cannot upset the sort.
+        Map<Backend, Double> score = new java.util.HashMap<>();
+        for (Backend b : up) score.put(b, health.get(b).score());
+        up.sort(Comparator.comparing(score::get));
+        return up;
+    }
+
+    private <T> T route(Call<T> call) throws ResolveException {
+        List<Backend> order = ranked();
+        CompletionService<T> done = new ExecutorCompletionService<>(pool);
+        List<Future<T>> started = new ArrayList<>();
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        ResolveException last = null;
+        int next = 0, pending = 0;
+        try {
+            while (next < order.size() || pending > 0) {
+                if (pending == 0) {
+                    started.add(submit(done, order.get(next++), call));
+                    pending++;
+                }
+                long left = deadline - System.nanoTime();
+                if (left <= 0) break;
+                long wait = next < order.size()
+                        ? Math.min(left, TimeUnit.MILLISECONDS.toNanos(hedgeDelayMs)) : left;
+                Future<T> f = done.poll(wait, TimeUnit.NANOSECONDS);
+                if (f == null) {
+                    if (next < order.size() && System.nanoTime() < deadline) {
+                        started.add(submit(done, order.get(next++), call));
+                        pending++;
+                        continue;
+                    }
+                    break;
+                }
+                pending--;
+                try {
+                    return f.get();
+                } catch (ExecutionException e) {
+                    last = e.getCause() instanceof ResolveException
+                            ? (ResolveException) e.getCause()
+                            : new ResolveException(Kind.BROKEN, "Backend crashed", e.getCause());
+                }
+            }
+            if (pending > 0) {
+                for (int i = 0; i < started.size(); i++) {
+                    if (!started.get(i).isDone()) health.get(order.get(i)).failure();
+                }
+                throw new ResolveException(Kind.TIMEOUT, "No backend answered in time", last);
+            }
+            throw last != null ? last : new ResolveException(Kind.TIMEOUT, "No backend answered in time");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new ResolveException(Kind.TIMEOUT, "Interrupted", e);
+        } finally {
+            for (Future<T> f : started) f.cancel(true);
+        }
+    }
+
+    private <T> Future<T> submit(CompletionService<T> done, Backend b, Call<T> call) {
+        Health h = health.get(b);
+        return done.submit(() -> {
+            long start = System.nanoTime();
+            try {
+                T out = call.on(b);
+                h.success(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                return out;
+            } catch (ResolveException e) {
+                // A cancelled loser of the race, or an unavailable track, says nothing about health.
+                if (!Thread.currentThread().isInterrupted()
+                        && e.kind != Kind.UNAVAILABLE && e.kind != Kind.BAD_INPUT) h.failure();
+                throw e;
+            } catch (RuntimeException | LinkageError e) {
+                h.failure();
+                throw new ResolveException(Kind.BROKEN, b.name() + " crashed", e);
+            }
+        });
+    }
+
+    @Override public void close() { pool.shutdownNow(); }
+}

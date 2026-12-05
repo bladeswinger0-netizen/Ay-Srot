@@ -1,0 +1,11 @@
+plugins { id 'com.android.application' version '9.5.3' apply false }
+
+configure(subprojects.findAll { it.name != 'app' }) {
+    apply plugin: 'java-library'
+    group = 'io.github.aysrot'
+    version = '0.1.0'
+    tasks.withType(JavaCompile).configureEach {
+        options.release = 17
+        options.encoding = 'UTF-8'
+    }
+}

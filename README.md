@@ -1,1 +1,88 @@
-# Ay-Srot
+# AY+ Srot (स्रोत) · A² presents
+
+One resilient audio-source engine over two independent extractors.
+
+![AY+ Drishya playing a generated test clip](docs/drishya.png)
+
+| Part | What it is |
+|---|---|
+| `core/` | Original Java engine, no dependencies: routing, hedging, circuit breaker, expiry-aware cache, strict input parsing |
+| `dhara/` | Adapter over NewPipeExtractor, runs in-process (Android or JVM) |
+| `setu/` | Small authenticated Python service over yt-dlp; `core` includes its client |
+| `setu/srot_setu/web/` | **AY+ Drishya** web app, served by Setu |
+| `app/` | **AY+ Drishya** native Android app: Dhara inside, Setu as optional backup |
+
+## AY+ Drishya for Android
+Search, video and audio-only playback, quality and speed, background playback with media controls,
+queue, autoplay, resume, save, follow, history, full screen and pop out. Android 8.0+.
+No Termux is needed. To add the backup, run Setu and paste its token in Settings.
+
+Build: `gradle :app:assembleDebug` (JDK 17, Gradle 9.6, Android SDK), or take the `drishya-apk`
+artifact from the CI run. Debug builds from different CI runs are signed with different keys, so
+installing a newer one means uninstalling the old one, which erases the app's saved library.
+
+## AY+ Drishya web app
+Start Setu (below) and open the private link it prints, on the same device.
+
+- True-black interface with its own player; installable to the home screen
+- Search with recent suggestions, quality and speed, audio-only, loop, sleep timer, full screen, pop out
+- Double-tap to skip 10 seconds; mini player while browsing
+- Queue, autoplay, resume where you left off
+- Follow channels, save videos, history, backup and restore, all kept in your browser
+- Repeat searches and videos load from a 5-minute memory cache
+- Keyboard: space/K play, J/L skip, F full screen, M mute
+- Higher resolutions play picture and sound as two synchronised streams
+- No sign-in, comments, likes or uploads
+- The web app uses Setu (yt-dlp) only; the two-backend failover is in the Android app and Java library
+
+## How a request flows
+1. The input is reduced to a validated 11-character id.
+2. A fresh cached result is returned if there is one; identical requests in flight are merged.
+3. The healthiest backend starts. If it fails, or is silent for 2.5 s, the next one joins.
+4. First success wins. Three failures in a row rest a backend (30 s, doubling to 15 min).
+5. Cached URLs are dropped 5 minutes before they expire.
+
+## Use
+```java
+SrotEngine srot = new SrotEngine(Arrays.asList(
+        new DharaBackend(),
+        new SetuBackend("http://127.0.0.1:8765", token)));   // optional second backend
+
+// Off the main thread:
+List<Track> hits = srot.search("kabir bhajan", 10);
+Resolved r = srot.resolve(hits.get(0).id);
+AudioSource audio = r.best(160);        // send audio.headers with the playback request
+// On HTTP 403/410 from the player: srot.invalidate(id), then resolve again.
+```
+
+## Run Setu (Linux, or Termux on Android)
+In Termux, first: `pkg install python nodejs git`, and set `SROT_JS_RUNTIME=node`.
+Needs Python 3.11+ and a JavaScript runtime (Deno by default; Node or QuickJS also work).
+```bash
+pip install -r setu/requirements.txt
+export SROT_JS_RUNTIME=node          # only if not using Deno
+PYTHONPATH=setu python -m srot_setu.server
+```
+A private token is created on first run in `~/.config/ay-srot/token` (or set `SROT_TOKEN`).
+The Java client needs the same token. Setu listens on 127.0.0.1 only and has no TLS. Do not expose it to a network as it is.
+
+## Android notes
+- `minSdk` below 33: enable core library desugaring with `desugar_jdk_libs_nio`.
+- With R8: `-keep class org.mozilla.javascript.** { *; }`,
+  `-keep class org.mozilla.classfile.ClassFileWriter`, `-dontwarn org.mozilla.javascript.tools.**`
+- Android blocks plain HTTP by default; allow it for 127.0.0.1 if you use Setu.
+
+## Test
+`bash test.sh` runs offline tests with a stand-in for yt-dlp.
+
+## Status (0.1.0)
+- Tested offline: core engine, Setu service, and the Java client talking to it.
+- Drishya tested in desktop Chromium at phone width with generated clips, not real videos.
+- Android app: syntax-checked only; never compiled or run.
+- Not yet verified: Dhara compiling against the real library (CI does this), any live request
+  to the online source, and running on Android.
+
+## Licence and responsible use
+GPL-3.0-or-later (the app includes NewPipeExtractor); see `LICENSE` and `NOTICE.md`. Apps that include Dhara must also be GPL-compatible
+and publish their source. Accessing a streaming service this way may break its terms of service,
+and app stores may reject it. Use it only for content you are allowed to access.
