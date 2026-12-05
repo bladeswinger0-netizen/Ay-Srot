@@ -16,7 +16,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
     buildTypes { release { minifyEnabled false } }
-    packaging { resources { excludes += ['META-INF/DEPENDENCIES', 'META-INF/LICENSE*', 'META-INF/NOTICE*'] } }
+    // Merge duplicate upstream licence/NOTICE resources instead of discarding them.
+    // The app also exposes its direct GPL/Apache licence texts from bundled assets.
+    packaging {
+        resources {
+            excludes += ['META-INF/DEPENDENCIES']
+            merges += ['META-INF/LICENSE*', 'META-INF/NOTICE*']
+        }
+    }
     lint { abortOnError false }
 }
 

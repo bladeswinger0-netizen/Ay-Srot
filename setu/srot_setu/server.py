@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright © 2026 A² presents.
 """Run with:  SROT_TOKEN=<secret> python -m srot_setu.server"""
 import hmac
 import json

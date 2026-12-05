@@ -1,0 +1,24 @@
+A² presents AY+ Srot (स्रोत)
+Copyright © 2026 A² presents.
+
+This application is distributed under GNU General Public License v3.0 or later.
+The complete GPL-3.0-or-later text is in licenses/GPL-3.0-or-later.txt.
+
+Direct third-party components:
+
+NewPipeExtractor v0.27.1
+Copyright and notices: Team NewPipe and upstream contributors.
+Licence: GPL-3.0-or-later.
+Source: https://github.com/TeamNewPipe/NewPipeExtractor
+
+AndroidX Media3 v1.11.1
+Copyright and notices: Android Open Source Project and upstream contributors.
+Licence: Apache-2.0.
+Source: https://github.com/androidx/media
+Licence text: licenses/Apache-2.0.txt
+
+Transitive dependencies retain their own licences and notices. The Android APK build
+merges upstream META-INF/LICENSE* and META-INF/NOTICE* resources rather than excluding
+them. See the repository's THIRD_PARTY_NOTICES.md for the dependency inventory.
+
+AY+ Srot is not affiliated with or endorsed by the third-party projects listed above.

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-or-later; Copyright © 2026 A² presents. Part of AY+ Srot (स्रोत). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
     <!-- The optional backup service runs on this same phone. -->

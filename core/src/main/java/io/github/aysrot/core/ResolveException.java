@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 A² presents.
 package io.github.aysrot.core;
 
 /** Why a backend failed. The kind decides whether it counts against the backend's health. */

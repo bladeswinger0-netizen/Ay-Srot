@@ -1,14 +1,29 @@
-# Third-party software
+# Third-party software and notices
 
-AY+ Srot's own code is © 2026 Pushpank Yadav, licensed GPL-3.0-or-later.
-It builds on the work of others and does not claim it:
+## Original project
 
-| Component | Used by | Licence |
+A² presents AY+ Srot (स्रोत) is the project identity used for this repository.
+The original AY+ Srot project code is attributed to **A² presents** and is licensed
+under **GPL-3.0-or-later**, subject to the licence text in [`LICENSE`](LICENSE).
+
+This project builds on and/or integrates the following third-party software. These
+projects retain their own authorship, copyright, trademarks, and licensing terms;
+AY+ Srot does not claim ownership of them.
+
+| Component | Used by | Licence / notice |
 |---|---|---|
-| [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe | Dhara | GPL-3.0-or-later |
+| [NewPipeExtractor](https://github.com/TeamNewPipe/NewPipeExtractor), by Team NewPipe | Dhara | GPL-3.0-or-later |
 | [AndroidX Media3](https://github.com/androidx/media) | Android app | Apache-2.0 |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Setu | Unlicense |
-| [yt-dlp-ejs](https://github.com/yt-dlp/ejs) and other `yt-dlp[default]` dependencies | Setu | see each project |
+| [yt-dlp-ejs](https://github.com/yt-dlp/ejs) | Setu | Unlicense; prebuilt wheels include `meriyah` (ISC) and `astring` (MIT) |
+| `yt-dlp[default]` runtime dependencies | Setu | Per-package; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) |
 
-"Dhara" and "Setu" are the names of AY+ Srot's adapters, not new names for those projects.
-This project is not affiliated with them or with any streaming service.
+The names “Dhara” and “Setu” identify AY+ Srot adapters; they are not new names
+for the upstream projects. This project is not affiliated with the projects listed
+above or with any streaming service.
+
+Redistributors must retain the notices and licence materials required by each
+applicable third-party licence. This summary is not a substitute for those upstream
+licence texts. See [`ATTRIBUTION.md`](ATTRIBUTION.md) for the project attribution
+and redistribution guide, and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+for the dependency inventory.

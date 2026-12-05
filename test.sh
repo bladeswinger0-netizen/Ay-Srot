@@ -2,6 +2,7 @@
 # Offline tests: Python bridge, Java core, and the two talking to each other (fake yt-dlp).
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 -B tools/check_licensing.py
 python3 -B -m unittest discover -s setu/tests -q
 out=$(mktemp -d)
 javac --release 11 -Xlint:all -d "$out" $(find core/src -name '*.java')

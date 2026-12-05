@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright © 2026 A² presents.
 import json, os, sys, tempfile, threading, unittest, urllib.error, urllib.request
 from urllib.parse import unquote
 HERE = os.path.dirname(__file__)

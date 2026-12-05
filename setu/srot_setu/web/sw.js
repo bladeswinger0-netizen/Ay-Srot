@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 A² presents.
 // Network first for the app shell only; API replies and media are never stored.
 const SHELL = ['/', '/app.js', '/app.css', '/icon.svg', '/manifest.webmanifest'];
 self.addEventListener('install', e => e.waitUntil(caches.open('shell-2').then(c => c.addAll(SHELL)).then(() => skipWaiting())));

@@ -21,6 +21,16 @@ Build: `gradle :app:assembleDebug` (JDK 17, Gradle 9.6, Android SDK), or take th
 artifact from the CI run. Debug builds from different CI runs are signed with different keys, so
 installing a newer one means uninstalling the old one, which erases the app's saved library.
 
+## Copyright, attribution and licences
+
+Original project identity: **A² presents AY+ Srot (स्रोत)**. Original AY+ Srot
+components are licensed under **GPL-3.0-or-later**; third-party components retain
+their own licences and notices. See [`ATTRIBUTION.md`](ATTRIBUTION.md),
+[`NOTICE.md`](NOTICE.md), and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+The Android app exposes its open-source licence information in Settings. These
+notices apply to the source distribution and any privately distributed builds,
+where applicable.
+
 ## AY+ Drishya web app
 Start Setu (below) and open the private link it prints, on the same device.
 
@@ -83,6 +93,6 @@ The Java client needs the same token. Setu listens on 127.0.0.1 only and has no 
   to the online source, and running on Android.
 
 ## Licence and responsible use
-GPL-3.0-or-later (the app includes NewPipeExtractor); see `LICENSE` and `NOTICE.md`. Apps that include Dhara must also be GPL-compatible
-and publish their source. Accessing a streaming service this way may break its terms of service,
-and app stores may reject it. Use it only for content you are allowed to access.
+GPL-3.0-or-later; see `LICENSE` and `NOTICE.md`. Apps that include Dhara must comply
+with the applicable GPL terms. Accessing a streaming service this way may break its terms of service. Use it only
+for content you are allowed to access.

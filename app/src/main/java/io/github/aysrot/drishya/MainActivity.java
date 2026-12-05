@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 A² presents.
 package io.github.aysrot.drishya;
 
 import android.app.Activity;
@@ -561,11 +562,17 @@ public final class MainActivity extends Activity {
     }
 
     private void settings() {
+        LinearLayout content = column();
         EditText token = new EditText(this);
         token.setHint("Backup service token (optional)");
         token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         token.setText(library.backupToken());
-        new AlertDialog.Builder(this).setTitle("Settings").setView(token)
+        content.addView(token);
+        TextView legal = text("Open-source licences & credits", 14, GOLD);
+        legal.setPadding(0, dp(14), 0, dp(8));
+        legal.setOnClickListener(v -> showLegalNotices());
+        content.addView(legal);
+        new AlertDialog.Builder(this).setTitle("Settings").setView(content)
                 .setPositiveButton("Save", (d, w) -> {
                     library.backupToken(token.getText().toString());
                     app().rebuildEngine();
@@ -573,6 +580,39 @@ public final class MainActivity extends Activity {
                 .setNeutralButton("Clear history", (d, w) -> { library.clearHistory(); home(); })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void showLegalNotices() {
+        String notices = readBundledText("THIRD_PARTY_NOTICES.txt");
+        new AlertDialog.Builder(this).setTitle("Open-source licences & credits")
+                .setMessage(notices)
+                .setPositiveButton("GPL-3.0-or-later", (d, w) -> showBundledLicence("GPL-3.0-or-later.txt"))
+                .setNeutralButton("Apache-2.0", (d, w) -> showBundledLicence("Apache-2.0.txt"))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private String readBundledText(String filename) {
+        StringBuilder body = new StringBuilder();
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                new java.io.InputStreamReader(getAssets().open(filename), java.nio.charset.StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) body.append(line).append('\n');
+        } catch (java.io.IOException e) {
+            body.append("Notice text is unavailable in this build. See the source distribution.");
+        }
+        return body.toString();
+    }
+
+    private void showBundledLicence(String filename) {
+        TextView text = new TextView(this);
+        text.setText(readBundledText("licenses/" + filename));
+        text.setTextColor(TEXT);
+        text.setTextSize(12);
+        text.setPadding(dp(18), dp(12), dp(18), dp(12));
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(text);
+        new AlertDialog.Builder(this).setTitle(filename).setView(scroll)
+                .setPositiveButton("Close", null).show();
     }
 
     private App app() { return (App) getApplication(); }

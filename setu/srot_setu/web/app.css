@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later; Copyright © 2026 A² presents. Part of AY+ Srot (स्रोत). */
 :root{--bg:#000;--card:#0c0b12;--line:#211e33;--text:#ece9e1;--dim:#8d89a3;--gold:#d9bd7a;--violet:#8c7ae6;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -58,3 +59,7 @@ nav{position:fixed;z-index:5;bottom:0;left:0;right:0;display:flex;background:#00
 nav button{flex:1;border:0;border-radius:0;background:none;padding:17px 2px;color:var(--dim);font-size:13px}
 nav button[aria-current=page]{color:var(--gold);box-shadow:inset 0 2px 0 var(--gold)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+#project-credits { margin: 22px 0 90px; padding: 14px; border: 1px solid var(--line, #292638); border-radius: 14px; color: var(--muted, #aaa); font-size: 13px; }
+#project-credits summary { color: var(--text, #eee); cursor: pointer; font-weight: 600; }
+#project-credits a { color: var(--accent, #d9bd7a); }

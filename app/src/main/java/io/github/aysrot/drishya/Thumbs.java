@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 A² presents.
 package io.github.aysrot.drishya;
 
 import android.graphics.Bitmap;

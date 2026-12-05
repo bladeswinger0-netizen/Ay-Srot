@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 A² presents.
 'use strict';
 const $ = id => document.getElementById(id);
 const video = $('video'), audio = $('audio'), player = $('player'), stage = $('stage');
