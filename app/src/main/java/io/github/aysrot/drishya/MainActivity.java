@@ -211,7 +211,7 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         library = new Library(this);
         buildScreen();
-        home();
+        explore();
         controllerFuture = new MediaController.Builder(this,
                 new SessionToken(this, new ComponentName(this, PlaybackService.class))).buildAsync();
         controllerFuture.addListener(() -> {
@@ -398,10 +398,10 @@ public final class MainActivity extends Activity {
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
 
         tabs = new LinearLayout(this);
-        addTab("Home", this::home);
-        addTab("Trending", this::trending);
         addTab("Explore", this::explore);
+        addTab("Trending", this::trending);
         addTab("Library", this::showLibrary);
+        ((TextView) tabs.getChildAt(0)).setTextColor(GOLD);
         root.addView(tabs);
         setContentView(root);
     }
@@ -677,7 +677,7 @@ public final class MainActivity extends Activity {
                 if (v.isEmpty() && l.isEmpty() && f != null) {
                     show("", new ArrayList<>(), "");
                     status(f.kind == ResolveException.Kind.BROKEN
-                            ? "Channel pages need the backup service (Setu). Add its token in Settings."
+                            ? "Channel pages need Setu running in Termux at 127.0.0.1:8765, with its matching token saved in Settings. Start Setu and retry."
                             : message(f));
                     return;
                 }
@@ -767,17 +767,38 @@ public final class MainActivity extends Activity {
                     play(library.position(found.track.id));
                     if (browsing == listRequest) status("");
                 });
-                List<Track> more = app().engine().search(
-                        found.track.artist.isEmpty() ? found.track.title : found.track.artist, 13);
+
+                List<Track> more = Collections.emptyList();
+                try {
+                    String relatedQuery = (found.track.title + " " + found.track.artist).trim();
+                    more = app().engine().search(relatedQuery, 20);
+                    if (more.isEmpty() && !found.track.artist.isEmpty()) {
+                        more = app().engine().search(found.track.title, 20);
+                    }
+                } catch (ResolveException ignored) {
+                    // A recommendation failure must never interrupt successful playback.
+                }
+
+                List<Track> others = new ArrayList<>();
+                List<String> seen = new ArrayList<>();
+                for (Track candidate : more) {
+                    if (candidate.id == null || candidate.id.isEmpty()
+                            || candidate.id.equals(found.track.id) || seen.contains(candidate.id)) continue;
+                    seen.add(candidate.id);
+                    others.add(candidate);
+                }
+
+                List<Track> recommendations = others;
                 main.post(() -> {
-                    if (mine != playRequest) return;
-                    List<Track> others = new ArrayList<>();
-                    for (Track m : more) if (!m.id.equals(t.id)) others.add(m);
-                    related = others;
-                    if (browsing == listRequest) show("MORE LIKE THIS", cards(others), "");
+                    if (mine != playRequest || browsing != listRequest) return;
+                    related = recommendations;
+                    show("MORE LIKE THIS", cards(recommendations),
+                            recommendations.isEmpty() ? "No related videos found." : "");
                 });
             } catch (ResolveException e) {
-                main.post(() -> { if (mine == playRequest) status(message(e)); });
+                main.post(() -> {
+                    if (mine == playRequest) status(message(e));
+                });
             }
         });
     }
@@ -876,11 +897,24 @@ public final class MainActivity extends Activity {
         saveButton.setText(library.isSaved(current.track.id) ? "Saved ✓" : "Save");
     }
 
+    private static String qualityLabel(int height) {
+        if (height <= 0) return "Audio only";
+        int[] standard = {144, 240, 360, 480, 720, 1080, 1440, 2160};
+        int nearest = standard[0];
+        for (int candidate : standard) {
+            if (Math.abs((long) height - candidate) < Math.abs((long) height - nearest)) nearest = candidate;
+        }
+        if (height == nearest) return nearest + "p";
+        if (Math.abs((long) height - nearest) <= nearest * 0.10)
+            return nearest + "p · source " + height + "px";
+        return "Custom · " + height + "px";
+    }
+
     private void chooseQuality() {
         if (current == null || player == null) return;
         List<String> names = new ArrayList<>();
         List<Integer> heights = new ArrayList<>();
-        for (VideoSource v : current.videos) { names.add(v.height + "p"); heights.add(v.height); }
+        for (VideoSource v : current.videos) { names.add(qualityLabel(v.height)); heights.add(v.height); }
         if (!current.sources.isEmpty()) { names.add("Audio only"); heights.add(0); }
         new AlertDialog.Builder(this).setTitle("Quality")
                 .setItems(names.toArray(new String[0]), (d, i) -> {
@@ -929,7 +963,7 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("OK", null).show();
             return;
         }
-        String quality = library.maxHeight() == 0 ? "Audio only" : library.maxHeight() + "p maximum";
+        String quality = qualityLabel(library.maxHeight()) + (library.maxHeight() == 0 ? "" : " maximum");
         String speed = new java.text.DecimalFormat("0.##", java.text.DecimalFormatSymbols.getInstance(Locale.ROOT))
                 .format(player.getPlaybackParameters().speed) + "×";
         String captions = current.captions.isEmpty() ? "Not available"
@@ -988,7 +1022,7 @@ public final class MainActivity extends Activity {
                     app().rebuildEngine();
                     labels();
                 })
-                .setNeutralButton("Clear history", (d, w) -> { library.clearHistory(); home(); })
+                .setNeutralButton("Clear history", (d, w) -> { library.clearHistory(); explore(); })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
