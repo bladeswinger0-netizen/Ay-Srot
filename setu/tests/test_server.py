@@ -40,7 +40,29 @@ class ServerTest(unittest.TestCase):
         lines = self.get("/search?q=x")[2].splitlines()
         self.assertEqual(len(lines), 1)
         self.assertEqual([unquote(f) for f in lines[0].split("\t")],
-                         ["T", "abcdefghijk", "गीत\tTab & 100%", "A\nB", "61"])
+                         ["T", "abcdefghijk", "गीत\tTab & 100%", "A\nB", "61", "", ""])  # views/date unknown stay empty
+
+    def test_resolve_reports_views_and_date_when_known(self):
+        first = self.get("/resolve?id=abcdefghijk")[2].splitlines()[0]
+        self.assertEqual([unquote(f) for f in first.split("\t")],
+                         ["T", "abcdefghijk", "Song + one", "Singer", "200", "1234567", "2024-02-29"])
+
+    def test_metadata_helpers_never_invent(self):
+        self.assertIsNone(server.views_of({}))
+        self.assertIsNone(server.views_of({"view_count": None}))
+        self.assertIsNone(server.views_of({"view_count": -3}))
+        self.assertEqual(server.views_of({"view_count": 0}), 0)
+        self.assertIsNone(server.date_of({}))
+        self.assertIsNone(server.date_of({"upload_date": "2024"}))
+        self.assertIsNone(server.date_of({"upload_date": "20241345"}))
+        self.assertEqual(server.date_of({"upload_date": "20240229"}), "2024-02-29")
+        self.assertEqual(server.date_of({"timestamp": 86400}), "1970-01-02")
+
+    def test_web_cards_carry_views_and_date_or_null(self):
+        found = json.loads(self.get("/api/search?q=x")[2])[0]
+        self.assertEqual((found["views"], found["uploadDate"]), (None, None))
+        watched = json.loads(self.get("/api/watch?id=abcdefghijk")[2])
+        self.assertEqual((watched["views"], watched["uploadDate"]), (1234567, "2024-02-29"))
 
     def test_only_direct_audio(self):
         body = self.get("/resolve?id=abcdefghijk")[2]

@@ -21,7 +21,7 @@ import io.github.aysrot.core.ResolveException.Kind;
 
 /**
  * Client for the Setu service. Wire format: one record per line, tab-separated,
- * every field percent-encoded. T=track, S=audio, H=header of the preceding audio, V=video.
+ * every field percent-encoded. T=track (id, title, channel, seconds, views, upload date; the last two may be empty), S=audio, H=header of the preceding audio, V=video.
  */
 public final class SetuBackend implements Backend {
     private final String base, token;
@@ -36,7 +36,7 @@ public final class SetuBackend implements Backend {
     @Override public List<Track> search(String query, int limit) throws ResolveException {
         List<Track> out = new ArrayList<>();
         for (String[] f : get("/search?q=" + encode(query) + "&limit=" + limit)) {
-            if (f[0].equals("T") && f.length == 5) out.add(track(f));
+            if (f[0].equals("T") && (f.length == 5 || f.length == 7)) out.add(track(f));
         }
         return out;
     }
@@ -49,7 +49,7 @@ public final class SetuBackend implements Backend {
         int kbps = 0;
         Map<String, String> headers = new LinkedHashMap<>();
         for (String[] f : get("/resolve?id=" + encode(id))) {
-            if (f[0].equals("T") && f.length == 5) {
+            if (f[0].equals("T") && (f.length == 5 || f.length == 7)) {
                 track = track(f);
             } else if (f[0].equals("S") && f.length == 4) {
                 if (url != null) sources.add(new AudioSource(url, mime, kbps, headers));
@@ -69,7 +69,10 @@ public final class SetuBackend implements Backend {
     }
 
     private static Track track(String[] f) throws ResolveException {
-        return new Track(f[1], f[2], f[3], number(f[4]));
+        // Fields 5 and 6 (views, upload date) are optional and may be empty: unknown, never guessed.
+        long views = f.length == 7 && !f[5].isEmpty() ? number(f[5]) : -1;
+        String date = f.length == 7 ? f[6] : "";
+        return new Track(f[1], f[2], f[3], number(f[4]), views, date);
     }
 
     private static long number(String s) throws ResolveException {

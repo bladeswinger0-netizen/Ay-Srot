@@ -59,15 +59,24 @@ public final class PlaybackService extends MediaSessionService {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        Player player = session.getPlayer();
-        if (!player.getPlayWhenReady() || player.getMediaItemCount() == 0) stopSelf();
+        // Swiping the app away ends playback whether or not it was playing: stop, clear, end the
+        // service. onDestroy then releases the player and the session.
+        if (session != null) {
+            Player player = session.getPlayer();
+            player.pause();
+            player.stop();
+            player.clearMediaItems();
+        }
+        stopSelf();
     }
 
     @Override
     public void onDestroy() {
-        session.getPlayer().release();
-        session.release();
-        session = null;
+        if (session != null) {
+            session.getPlayer().release();
+            session.release();
+            session = null;
+        }
         super.onDestroy();
     }
 }

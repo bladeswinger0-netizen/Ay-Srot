@@ -29,7 +29,9 @@ final class Library {
             JSONArray a = new JSONArray(prefs.getString(key, "[]"));
             for (int i = 0; i < a.length(); i++) {
                 JSONObject o = a.getJSONObject(i);
-                out.add(new Track(o.getString("id"), o.optString("title"), o.optString("artist"), o.optLong("duration")));
+                // Entries saved before views and dates existed read as unknown (-1 and "").
+                out.add(new Track(o.getString("id"), o.optString("title"), o.optString("artist"), o.optLong("duration"),
+                        o.has("views") ? o.optLong("views", -1) : -1, o.optString("uploadDate", "")));
             }
         } catch (JSONException e) {
             // A damaged list reads as empty.
@@ -42,7 +44,8 @@ final class Library {
         try {
             for (Track t : tracks.subList(0, Math.min(tracks.size(), LIMIT))) {
                 a.put(new JSONObject().put("id", t.id).put("title", t.title)
-                        .put("artist", t.artist).put("duration", t.durationSeconds));
+                        .put("artist", t.artist).put("duration", t.durationSeconds)
+                        .put("views", t.viewCount).put("uploadDate", t.uploadDate));
             }
         } catch (JSONException e) {
             return;

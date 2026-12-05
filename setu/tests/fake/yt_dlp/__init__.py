@@ -9,7 +9,8 @@ class YoutubeDL:
         if url.endswith("privatevid0"):
             raise RuntimeError("ERROR: Private video")
         base = {"vcodec": "none", "acodec": "opus", "protocol": "https", "ext": "webm"}
-        return {"id": url[-11:], "title": "Song + one", "uploader": "Singer", "duration": 200, "formats": [
+        return {"id": url[-11:], "title": "Song + one", "uploader": "Singer", "duration": 200,
+                "view_count": 1234567, "upload_date": "20240229", "formats": [
             dict(base, url="https://x.test/a?expire=4000000000&sig=a%3Db+c", abr=130.2, http_headers={"User-Agent": "UA/1.0 (x; y)"}),
             dict(base, url="https://x.test/b", abr=48),
             dict(base, url="https://x.test/video", vcodec="vp9", acodec="none", ext="mp4", height=720),

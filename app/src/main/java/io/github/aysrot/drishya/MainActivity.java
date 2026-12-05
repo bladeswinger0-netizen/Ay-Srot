@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
 import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -78,8 +79,8 @@ public final class MainActivity extends Activity {
 
     private LinearLayout root, header, watch, actions, tabs;
     private PlayerView playerView;
-    private TextView nowTitle, heading, status;
-    private TextView followButton, saveButton, playerSettingsButton;
+    private TextView nowTitle, nowMeta, heading, status;
+    private TextView followButton, saveButton, closeButton;
     private EditText query;
     private ListView list;
 
@@ -183,17 +184,25 @@ public final class MainActivity extends Activity {
     @Override
     protected void onStop() {
         remember();
+        // Stopping while still in pop-out mode means the pop-out window was dismissed: end playback
+        // rather than leaving a video the person just closed playing on in the background.
+        if (isInPictureInPictureMode() && current != null) close();
         super.onStop();
     }
 
     @Override
     protected void onDestroy() {
+        boolean leaving = isFinishing();
         if (player != null) {
             player.removeListener(listener);
-            // Leaving for good with nothing playing: do not keep the service alive.
-            if (!player.getPlayWhenReady()) player.stop();
+            // Leaving for good: stop and clear whatever is loaded, playing or not. A system-initiated
+            // destroy (not finishing) keeps playing, as background playback intends.
+            if (leaving) { remember(); player.stop(); player.clearMediaItems(); }
+            else if (!player.getPlayWhenReady()) player.stop();
         }
         MediaController.releaseFuture(controllerFuture);
+        // Once unbound, the service ends and releases its player and session.
+        if (leaving) stopService(new Intent(this, PlaybackService.class));
         work.shutdownNow();
         thumbs.close();
         super.onDestroy();
@@ -253,19 +262,47 @@ public final class MainActivity extends Activity {
         FrameLayout playerStage = new FrameLayout(this);
         playerStage.setBackgroundColor(Color.BLACK);
         playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
-        playerSettingsButton = text("⚙", 21, TEXT);
-        playerSettingsButton.setGravity(Gravity.CENTER);
-        playerSettingsButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
-        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(dp(46), dp(46),
-                Gravity.TOP | Gravity.END);
-        gearParams.setMargins(0, dp(12), dp(12), 0);
-        playerStage.addView(playerSettingsButton, gearParams);
-        playerSettingsButton.setOnClickListener(v -> choosePlaybackSettings());
+        // The one settings gear is the player's own, in its bottom bar beside full screen.
+        // Its click opens our menu (quality, speed, autoplay) instead of the stock one.
+        int gearId = getResources().getIdentifier("exo_settings", "id", getPackageName());
+        View gear = gearId == 0 ? null : playerView.findViewById(gearId);
+        if (gear != null) {
+            gear.setVisibility(View.VISIBLE);
+            gear.setContentDescription("Playback settings");
+            gear.setOnClickListener(v -> choosePlaybackSettings());
+        } else {
+            // Defensive: only if the player layout ever lacks its gear. Still exactly one.
+            TextView fallback = text("⚙", 21, TEXT);
+            fallback.setGravity(Gravity.CENTER);
+            fallback.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
+            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM | Gravity.END);
+            fp.setMargins(0, 0, dp(12), dp(56));
+            playerStage.addView(fallback, fp);
+            fallback.setOnClickListener(v -> choosePlaybackSettings());
+        }
+        // X inside the player: stops playback and closes the video. Shown with the player controls.
+        closeButton = text("✕", 20, TEXT);
+        closeButton.setGravity(Gravity.CENTER);
+        closeButton.setContentDescription("Close video");
+        closeButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
+        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END);
+        closeParams.setMargins(0, dp(10), dp(10), 0);
+        playerStage.addView(closeButton, closeParams);
+        closeButton.setOnClickListener(v -> close());
+        playerView.setControllerVisibilityListener((PlayerView.ControllerVisibilityListener) visibility ->
+                closeButton.setVisibility(visibility == View.VISIBLE && !isInPictureInPictureMode()
+                        ? View.VISIBLE : View.GONE));
         watch.addView(playerStage, new LinearLayout.LayoutParams(-1, videoHeight()));
         nowTitle = text("", 17, TEXT);
         nowTitle.setMaxLines(2);
-        nowTitle.setPadding(dp(14), dp(10), dp(14), dp(4));
+        nowTitle.setPadding(dp(14), dp(10), dp(14), dp(2));
         watch.addView(nowTitle);
+        nowMeta = text("", 13, DIM);
+        nowMeta.setMaxLines(2);
+        nowMeta.setEllipsize(TextUtils.TruncateAt.END);
+        nowMeta.setPadding(dp(14), 0, dp(14), dp(4));
+        nowMeta.setVisibility(View.GONE);
+        watch.addView(nowMeta);
         actions = new LinearLayout(this);
         actions.setPadding(dp(10), dp(4), dp(10), dp(6));
         followButton = addAction("Follow", v -> {
@@ -278,7 +315,6 @@ public final class MainActivity extends Activity {
         addAction("Pop out", v -> {
             if (current != null) enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
         });
-        addAction("Close", v -> close());
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.addView(actions);
@@ -383,8 +419,8 @@ public final class MainActivity extends Activity {
     private List<Row> cards(List<Track> tracks) {
         List<Row> out = new ArrayList<>();
         for (Track t : tracks) {
-            String length = t.durationSeconds > 0 ? " · " + clock(t.durationSeconds) : "";
-            out.add(new Row(t.title, t.artist + length, t.id, () -> open(t), () -> {
+            String length = t.durationSeconds > 0 ? clock(t.durationSeconds) : "";
+            out.add(new Row(t.title, Meta.join(t.artist, Meta.views(t.viewCount), Meta.date(t.uploadDate), length), t.id, () -> open(t), () -> {
                 queue.add(t);
                 android.widget.Toast.makeText(this, "Added to queue", android.widget.Toast.LENGTH_SHORT).show();
             }));
@@ -447,7 +483,7 @@ public final class MainActivity extends Activity {
         ++listRequest;
         List<Row> out = new ArrayList<>();
         for (Track t : queue) {
-            out.add(new Row(t.title, t.artist, t.id, () -> { queue.remove(t); open(t); showQueue(); },
+            out.add(new Row(t.title, Meta.join(t.artist, Meta.stats(t)), t.id, () -> { queue.remove(t); open(t); showQueue(); },
                     () -> { queue.remove(t); showQueue(); }));
         }
         show("UP NEXT · HOLD TO REMOVE", out, "Hold any video to queue it.");
@@ -485,6 +521,7 @@ public final class MainActivity extends Activity {
         if (player != null) player.stop();
         watch.setVisibility(View.VISIBLE);
         nowTitle.setText(t.title);
+        showMeta(t, null);
         show("", new ArrayList<>(), "Loading…");
         work.execute(() -> {
             try {
@@ -493,6 +530,7 @@ public final class MainActivity extends Activity {
                     if (mine != playRequest) return;
                     current = found;
                     nowTitle.setText(found.track.title);
+                    showMeta(found.track, t);
                     library.watched(found.track);
                     labels();
                     play(library.position(found.track.id));
@@ -557,12 +595,30 @@ public final class MainActivity extends Activity {
         if (pick != null) open(pick);
     }
 
+    /** Stops playback, clears the loaded media and hides the player. Also cancels a video still loading. */
     private void close() {
+        if (fullscreen) setFullscreen(false);
         remember();
         ++playRequest;
         current = null;
+        retried = false;
         if (player != null) { player.stop(); player.clearMediaItems(); }
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        nowTitle.setText("");
+        nowMeta.setText("");
+        nowMeta.setVisibility(View.GONE);
         watch.setVisibility(View.GONE);
+        status("");
+    }
+
+    /** Channel, views and upload date for the playing video; only what is known, falling back to the list entry. */
+    private void showMeta(Track main, Track fallback) {
+        long views = main.viewCount >= 0 || fallback == null ? main.viewCount : fallback.viewCount;
+        String date = !main.uploadDate.isEmpty() || fallback == null ? main.uploadDate : fallback.uploadDate;
+        String channel = !main.artist.isEmpty() || fallback == null ? main.artist : fallback.artist;
+        String line = Meta.join(channel, Meta.views(views), Meta.date(date));
+        nowMeta.setText(line);
+        nowMeta.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void remember() {
@@ -607,7 +663,8 @@ public final class MainActivity extends Activity {
             return;
         }
         String quality = library.maxHeight() == 0 ? "Audio only" : library.maxHeight() + "p maximum";
-        String speed = String.format(Locale.ROOT, "%.2g×", player.getPlaybackParameters().speed);
+        String speed = new java.text.DecimalFormat("0.##", java.text.DecimalFormatSymbols.getInstance(Locale.ROOT))
+                .format(player.getPlaybackParameters().speed) + "×";
         String[] items = {"Quality · " + quality, "Playback speed · " + speed,
                 "Autoplay · " + (library.autoplay() ? "On" : "Off")};
         new AlertDialog.Builder(this).setTitle("Playback settings")
@@ -721,6 +778,8 @@ public final class MainActivity extends Activity {
         int visibility = on ? View.GONE : View.VISIBLE;
         for (View v : new View[]{header, heading, list, tabs, nowTitle, (View) actions.getParent()}) v.setVisibility(visibility);
         if (on) status.setVisibility(View.GONE);
+        // The details line only returns when it has something to say.
+        nowMeta.setVisibility(on || nowMeta.getText().length() == 0 ? View.GONE : View.VISIBLE);
         playerView.getLayoutParams().height = on ? ViewGroup.LayoutParams.MATCH_PARENT : videoHeight();
         if (on) watch.setLayoutParams(new LinearLayout.LayoutParams(-1, -1));
         else watch.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
@@ -740,7 +799,9 @@ public final class MainActivity extends Activity {
     public void onPictureInPictureModeChanged(boolean inPip, Configuration config) {
         super.onPictureInPictureModeChanged(inPip, config);
         playerView.setUseController(!inPip);
+        closeButton.setVisibility(View.GONE);
         videoOnly(inPip || fullscreen);
+        if (!inPip && current != null) playerView.showController();
     }
 
     @Override

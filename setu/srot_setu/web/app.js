@@ -39,7 +39,20 @@ const clock = s => {
   const m = Math.floor(s / 60), sec = String(s % 60).padStart(2, '0');
   return s >= 3600 ? Math.floor(s / 3600) + ':' + String(m % 60).padStart(2, '0') + ':' + sec : m + ':' + sec;
 };
-const entry = v => ({ id: v.id, title: v.title, channel: v.channel, duration: v.duration });
+const entry = v => ({ id: v.id, title: v.title, channel: v.channel, duration: v.duration,
+  views: Number.isInteger(v.views) && v.views >= 0 ? v.views : null,
+  uploadDate: typeof v.uploadDate === 'string' && v.uploadDate ? v.uploadDate.slice(0, 40) : null });
+
+// Views and upload date: shown only when the service reported them, never guessed.
+const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+function viewsText(n) { return Number.isInteger(n) && n >= 0 ? (n === 1 ? '1 view' : compact.format(n) + ' views') : ''; }
+function dateText(d) {
+  if (typeof d !== 'string' || !d) return '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return d;
+  const t = new Date(d + 'T00:00:00Z');
+  return isNaN(t) ? d : t.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+const metaLine = (v, withChannel) => [withChannel ? v.channel : '', viewsText(v.views), dateText(v.uploadDate)].filter(Boolean).join(' · ');
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -77,7 +90,7 @@ const addToQueue = v => ({ label: '+ Queue', run: e => {
   if (!queue.some(q => q.id === v.id)) queue.push(entry(v));
   e.target.textContent = 'Queued ✓';
 } });
-const cards = items => items.map(v => row(v.title, v.channel, () => open(v), v, addToQueue(v)));
+const cards = items => items.map(v => row(v.title, metaLine(v, true), () => open(v), v, addToQueue(v)));
 
 function minimise(on) {
   player.classList.toggle('mini', on && !!current);
@@ -136,7 +149,7 @@ function go(name) {
   if (name === 'saved') show('Saved', cards(store.get('saved', [])), 'Use Save on a video to keep it here.');
   if (name === 'follows') show('Following', store.get('follows', []).map(c => row(c, 'Show videos', () => search(c))),
                                'Follow a channel from its video.');
-  if (name === 'queue') show('Up next', queue.map((v, i) => row(v.title, v.channel,
+  if (name === 'queue') show('Up next', queue.map((v, i) => row(v.title, metaLine(v, true),
     () => { queue.splice(i, 1); open(v); }, v, { label: 'Remove', run: () => { queue.splice(i, 1); go('queue'); } })),
     'Use + Queue on any video.');
   if (name === 'settings') {
@@ -153,7 +166,7 @@ function unload() {
 }
 function close() {
   closePlayerSettings(); remember(); ++playRequest; current = null; unload();
-  player.hidden = true; player.classList.remove('mini');
+  player.hidden = true; player.classList.remove('mini'); $('meta').textContent = ''; $('meta').hidden = true;
 }
 
 function remember() {
@@ -188,6 +201,7 @@ async function open(item) {
   current = null; retried = false; unload();
   player.hidden = false; player.classList.remove('mini'); mark(''); $('tools').hidden = true;
   $('title').textContent = item.title; $('expand').textContent = item.title;
+  $('meta').textContent = metaLine(item, false); $('meta').hidden = !$('meta').textContent;
   show('', [], 'Loading…'); scrollTo(0, 0);
   try {
     const data = await api('/api/watch?id=' + encodeURIComponent(item.id));
@@ -195,6 +209,9 @@ async function open(item) {
     current = data; related = [];
     $('title').textContent = data.title; $('expand').textContent = data.title;
     $('channel').textContent = data.channel;
+    // The service's answer wins; a figure it lacks falls back to the list entry, else stays blank.
+    const info = { views: data.views ?? item.views, uploadDate: data.uploadDate ?? item.uploadDate };
+    $('meta').textContent = metaLine(info, false); $('meta').hidden = !$('meta').textContent;
     $('about').textContent = data.description;
     const options = data.videos.map((v, i) => new Option(v.height + 'p', i));
     if (data.audio) options.push(new Option('Audio only', 'audio'));
@@ -205,7 +222,7 @@ async function open(item) {
       : data.videos.length ? data.videos.length - 1 : 'audio';
     play(store.get('positions', {})[data.id] || 0);
     labels(); toggles();
-    store.set('history', [entry(data), ...store.get('history', []).filter(v => v.id !== data.id)].slice(0, 100));
+    store.set('history', [entry(Object.assign({}, data, info)), ...store.get('history', []).filter(v => v.id !== data.id)].slice(0, 100));
     if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: data.title, artist: data.channel,
       artwork: [{ src: 'https://i.ytimg.com/vi/' + data.id + '/hqdefault.jpg' }] });
     if (browsing === viewRequest) $('status').textContent = '';

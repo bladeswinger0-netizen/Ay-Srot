@@ -116,12 +116,18 @@ public final class CoreTest {
         check(v.video(720).url.equals("muxed360") && v.video(100).url.equals("muxed360") && v.video(2160).url.equals("hd"), "pick video");
         check(new Resolved(v.track, Collections.<AudioSource>emptyList(), v.videos, "z").videos.size() == 1, "silent needs audio");
 
+        Track plain = new Track(id, "t", "a", 1);
+        check(plain.viewCount == -1 && plain.uploadDate.isEmpty(), "default metadata is unknown");
+        check(new Track(id, "t", "a", 1, -9, null).viewCount == -1, "negative views are unknown");
+
         String url = System.getenv("SROT_URL");
         if (url != null) {
             SetuBackend s = new SetuBackend(url, System.getenv("SROT_TOKEN"));
             Track t = s.search("x y&z", 5).get(0);
             check(t.title.equals("गीत\tTab & 100%") && t.artist.equals("A\nB"), "wire text");
+            check(t.viewCount == -1 && t.uploadDate.isEmpty(), "unknown metadata stays unknown");
             Resolved real = s.resolve(id);
+            check(real.track.viewCount == 1234567 && real.track.uploadDate.equals("2024-02-29"), "wire metadata");
             check(real.sources.size() == 2 && real.track.title.equals("Song + one"), "wire resolve");
             check(real.sources.get(0).url.equals("https://x.test/a?expire=4000000000&sig=a%3Db+c"), "url unchanged");
             check(real.sources.get(0).headers.get("User-Agent").equals("UA/1.0 (x; y)"), "headers");

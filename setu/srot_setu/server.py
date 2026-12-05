@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright © 2026 A² presents.
 """Run with:  SROT_TOKEN=<secret> python -m srot_setu.server"""
+import datetime
 import hmac
 import json
 import os
@@ -89,10 +90,35 @@ def row(*fields):
     return "\t".join(quote(str(f), safe=" :/?&=,.;_-") for f in fields)
 
 
+def views_of(info):
+    """View count as a non-negative int, or None when the source did not report one."""
+    v = info.get("view_count")
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+
+
+def date_of(info):
+    """Upload date as YYYY-MM-DD, or None. Never guessed: only what yt-dlp reports."""
+    raw = info.get("upload_date")
+    if isinstance(raw, str) and re.fullmatch(r"\d{8}", raw):
+        try:
+            return datetime.date(int(raw[:4]), int(raw[4:6]), int(raw[6:])).isoformat()
+        except ValueError:
+            pass
+    ts = info.get("timestamp") or info.get("release_timestamp")
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0:
+        try:
+            return datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).date().isoformat()
+        except (OverflowError, OSError, ValueError):
+            pass
+    return None
+
+
 def track_row(info):
+    views, date = views_of(info), date_of(info)
     return row("T", info.get("id") or "", info.get("title") or "",
                info.get("artist") or info.get("uploader") or info.get("channel") or "",
-               int(info.get("duration") or 0))
+               int(info.get("duration") or 0),
+               "" if views is None else views, date or "")
 
 
 def search(query, limit):
@@ -125,7 +151,8 @@ def resolve(video_id):
 def card(info):
     return {"id": info.get("id") or "", "title": info.get("title") or "",
             "channel": info.get("channel") or info.get("uploader") or "",
-            "duration": int(info.get("duration") or 0)}
+            "duration": int(info.get("duration") or 0),
+            "views": views_of(info), "uploadDate": date_of(info)}
 
 
 def web_search(query, limit):
