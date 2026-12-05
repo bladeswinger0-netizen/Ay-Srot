@@ -13,3 +13,11 @@
 - Dhara: views, date, channel and captions are now fail-safe extras that can never stop a video from loading. Load errors now show the real cause in brackets.
 - Fixed speed label (1.25x was shown as 1.3x).
 - Tests: 36 offline checks pass (was 32).
+
+
+## UX and channel reliability update
+- Settings now prioritizes autoplay and default quality; optional backup-service credentials are tucked under an Advanced disclosure. Clear history remains available.
+- Credits screen is shorter and easier to scan while retaining direct component attributions and access to the full GPL-3.0-or-later and Apache-2.0 texts. Bundled upstream notices remain intact.
+- Android channel uploads now use NewPipeExtractor through Dhara directly, without requiring Termux/Setu. Setu remains an optional backup and is still used for channel playlists.
+- Trending no longer displays the internal discovery disclaimer or repeats it as a status message; the feed uses a cleaner Trending Now heading and a user-facing empty state.
+- Default quality labels now use the same honest quality formatter as playback settings.

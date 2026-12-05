@@ -9,6 +9,9 @@ import java.util.List;
 import org.schabi.newpipe.extractor.InfoItem;
 import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.NewPipe;
+import org.schabi.newpipe.extractor.channel.ChannelInfo;
+import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo;
+import org.schabi.newpipe.extractor.linkhandler.ListLinkHandler;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
 import org.schabi.newpipe.extractor.exceptions.ExtractionException;
@@ -60,6 +63,44 @@ public final class DharaBackend implements Backend {
                 }
             }
             return out;
+        } catch (IOException | ExtractionException e) {
+            throw wrap(e);
+        }
+    }
+
+    /** Fetches a channel's uploads directly through NewPipe; no external bridge is required. */
+    @Override public List<Track> channelVideos(String channelId, int limit) throws ResolveException {
+        try {
+            String url = "https://www.youtube.com/channel/" + channelId;
+            ChannelInfo channel = ChannelInfo.getInfo(ServiceList.YouTube, url);
+            ListLinkHandler videosTab = null;
+            for (ListLinkHandler tab : channel.getTabs()) {
+                String tabUrl = tab.getUrl() == null ? "" : tab.getUrl().toLowerCase(java.util.Locale.ROOT);
+                if (tabUrl.endsWith("/videos") || tabUrl.contains("/videos?")) {
+                    videosTab = tab;
+                    break;
+                }
+            }
+            if (videosTab == null) {
+                throw new ResolveException(Kind.UNAVAILABLE, "This channel has no public videos tab");
+            }
+            ChannelTabInfo page = ChannelTabInfo.getInfo(ServiceList.YouTube, videosTab);
+            List<Track> out = new ArrayList<>();
+            for (InfoItem item : page.getRelatedItems()) {
+                if (out.size() >= Math.max(1, limit)) break;
+                if (!(item instanceof StreamInfoItem)) continue;
+                StreamInfoItem stream = (StreamInfoItem) item;
+                try {
+                    out.add(new Track(VideoId.parse(stream.getUrl()), stream.getName(), stream.getUploaderName(),
+                            stream.getDuration(), stream.getViewCount(),
+                            uploadDate(stream.getUploadDate(), stream.getTextualUploadDate()), channelId));
+                } catch (ResolveException | RuntimeException skip) {
+                    // Ignore malformed or non-video entries without losing the rest of the channel.
+                }
+            }
+            return out;
+        } catch (ResolveException e) {
+            throw e;
         } catch (IOException | ExtractionException e) {
             throw wrap(e);
         }

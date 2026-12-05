@@ -502,7 +502,7 @@ public final class MainActivity extends Activity {
     }
 
     private void trending() {
-        search("trending videos India", "TRENDING DISCOVERY", "Discovery search results — not an official or ranked trending chart.");
+        search("popular videos India", "POPULAR IN INDIA", "No popular videos found right now. Try again shortly.");
     }
 
     private void explore() {
@@ -677,7 +677,7 @@ public final class MainActivity extends Activity {
                 if (v.isEmpty() && l.isEmpty() && f != null) {
                     show("", new ArrayList<>(), "");
                     status(f.kind == ResolveException.Kind.BROKEN
-                            ? "Channel pages need Setu running in Termux at 127.0.0.1:8765, with its matching token saved in Settings. Start Setu and retry."
+                            ? "Couldn't load this channel right now. Check your connection and try again."
                             : message(f));
                     return;
                 }
@@ -731,7 +731,6 @@ public final class MainActivity extends Activity {
                 List<Track> found = app().engine().search(q, 24);
                 main.post(() -> { if (mine == listRequest) {
                     show(title, cards(found), found.isEmpty() ? empty : "");
-                    if ("TRENDING DISCOVERY".equals(title)) status("Discovery search results — not an official or ranked trending chart.");
                 }});
             } catch (ResolveException e) {
                 main.post(() -> { if (mine == listRequest) status(message(e)); });
@@ -987,9 +986,15 @@ public final class MainActivity extends Activity {
     private void settings() {
         LinearLayout content = column();
         EditText token = new EditText(this);
-        token.setHint("Backup service token (optional)");
+        token.setHint("Backup service token");
         token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         token.setText(library.backupToken());
+        token.setSingleLine(true);
+        token.setVisibility(View.GONE);
+        TextView advanced = text("Advanced · Backup service (optional)", 13, DIM);
+        advanced.setPadding(0, dp(8), 0, dp(4));
+        advanced.setOnClickListener(v -> token.setVisibility(token.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        content.addView(advanced);
         content.addView(token);
         android.widget.CheckBox autoplay = new android.widget.CheckBox(this);
         autoplay.setText("Autoplay next video");
@@ -997,14 +1002,14 @@ public final class MainActivity extends Activity {
         autoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
         autoplay.setChecked(library.autoplay());
         content.addView(autoplay);
-        TextView quality = text("Default quality · " + (library.maxHeight() == 0 ? "Audio only" : library.maxHeight() + "p"), 14, GOLD);
+        TextView quality = text("Default quality · " + qualityLabel(library.maxHeight()), 14, GOLD);
         quality.setPadding(0, dp(12), 0, dp(8));
         quality.setOnClickListener(v -> {
             String[] choices = {"144p", "240p", "360p", "480p", "720p", "1080p", "Audio only"};
             int[] heights = {144, 240, 360, 480, 720, 1080, 0};
             new AlertDialog.Builder(this).setTitle("Default playback quality").setItems(choices, (dialog, which) -> {
                 library.maxHeight(heights[which]);
-                quality.setText("Default quality · " + choices[which]);
+                quality.setText("Default quality · " + qualityLabel(heights[which]));
             }).show();
         });
         content.addView(quality);
@@ -1028,8 +1033,15 @@ public final class MainActivity extends Activity {
     }
 
     private void showLegalNotices() {
-        String notices = readBundledText("THIRD_PARTY_NOTICES.txt");
-        new AlertDialog.Builder(this).setTitle("Open-source licences & credits")
+        String notices = "AY+ Srot · Copyright © 2026 A² presents\n\n"
+                + "This app is distributed under GPL-3.0-or-later.\n\n"
+                + "NewPipeExtractor v0.27.1\nCopyright: Team NewPipe and contributors\nLicence: GPL-3.0-or-later\n"
+                + "Source: github.com/TeamNewPipe/NewPipeExtractor\n\n"
+                + "AndroidX Media3 v1.11.1\nCopyright: Android Open Source Project and contributors\n"
+                + "Licence: Apache-2.0\nSource: github.com/androidx/media\n\n"
+                + "Transitive components retain their own licences and notices. Their upstream notices are included in the APK.\n\n"
+                + "AY+ Srot is not affiliated with or endorsed by the projects listed above.";
+        new AlertDialog.Builder(this).setTitle("Credits & licences")
                 .setMessage(notices)
                 .setPositiveButton("GPL-3.0-or-later", (d, w) -> showBundledLicence("GPL-3.0-or-later.txt"))
                 .setNeutralButton("Apache-2.0", (d, w) -> showBundledLicence("Apache-2.0.txt"))
