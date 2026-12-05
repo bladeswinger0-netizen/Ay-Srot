@@ -203,8 +203,6 @@ public final class DharaBackend implements Backend {
                 next = more.getNextPage();
             }
             return out;
-        } catch (ResolveException e) {
-            throw e;
         } catch (IOException | ExtractionException e) {
             throw wrap(e);
         }
