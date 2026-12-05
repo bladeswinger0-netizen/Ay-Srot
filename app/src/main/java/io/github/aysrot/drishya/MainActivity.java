@@ -215,7 +215,7 @@ public final class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout brand = column();
         brand.addView(text("A² PRESENTS", 10, DIM));
-        TextView name = text("AY+ Drishya", 21, GOLD);
+        TextView name = text("AY+ Srot", 21, GOLD);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         brand.addView(name);
         top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
@@ -223,7 +223,7 @@ public final class MainActivity extends Activity {
         header.addView(top);
 
         query = new EditText(this);
-        query.setHint("Search online");
+        query.setHint("Search videos, music, topics…");
         query.setSingleLine(true);
         query.setTextColor(TEXT);
         query.setHintTextColor(DIM);
@@ -293,10 +293,9 @@ public final class MainActivity extends Activity {
 
         tabs = new LinearLayout(this);
         addTab("Home", this::home);
-        addTab("Following", this::follows);
-        addTab("Queue", this::showQueue);
-        addTab("Saved", () -> local("SAVED", library.tracks("saved"), "Use Save on a video to keep it here."));
-        addTab("History", () -> local("HISTORY", library.tracks("history"), "Videos you watch appear here."));
+        addTab("Trending", this::trending);
+        addTab("Explore", this::explore);
+        addTab("Library", this::showLibrary);
         root.addView(tabs);
         setContentView(root);
     }
@@ -398,6 +397,32 @@ public final class MainActivity extends Activity {
                 "Search to start watching. Hold a video to queue it.");
     }
 
+    private void trending() {
+        search("trending videos India", "TRENDING DISCOVERY", "Discovery search results — not an official or ranked trending chart.");
+    }
+
+    private void explore() {
+        ++listRequest;
+        String[] topics = {"Music", "Gaming", "News", "Sports", "Education", "Entertainment",
+                "Technology", "Travel", "Science", "Comedy", "Podcasts", "Devotional"};
+        List<Row> out = new ArrayList<>();
+        for (String topic : topics) out.add(new Row(topic, "Explore " + topic.toLowerCase() + " videos", null,
+                () -> search(topic, topic.toUpperCase(), "Explore results"), null));
+        show("EXPLORE", out, "");
+    }
+
+    private void showLibrary() {
+        ++listRequest;
+        List<Row> out = new ArrayList<>();
+        out.add(new Row("Saved", library.tracks("saved").size() + " videos", null,
+                () -> local("SAVED", library.tracks("saved"), "Use Save on a video to keep it here."), null));
+        out.add(new Row("History", library.tracks("history").size() + " videos", null,
+                () -> local("HISTORY", library.tracks("history"), "Videos you watch appear here."), null));
+        out.add(new Row("Following", library.follows().size() + " channels", null, this::follows, null));
+        out.add(new Row("Queue", queue.size() + " videos", null, this::showQueue, null));
+        show("YOUR LIBRARY · STORED ON THIS DEVICE", out, "");
+    }
+
     private void follows() {
         ++listRequest;
         List<Row> out = new ArrayList<>();
@@ -417,7 +442,9 @@ public final class MainActivity extends Activity {
         show("UP NEXT · HOLD TO REMOVE", out, "Hold any video to queue it.");
     }
 
-    private void search(String q) {
+    private void search(String q) { search(q, "RESULTS", "Nothing found."); }
+
+    private void search(String q, String title, String empty) {
         int mine = ++listRequest;
         ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(), 0);
         query.clearFocus();
@@ -425,7 +452,10 @@ public final class MainActivity extends Activity {
         work.execute(() -> {
             try {
                 List<Track> found = app().engine().search(q, 24);
-                main.post(() -> { if (mine == listRequest) show("RESULTS", cards(found), "Nothing found."); });
+                main.post(() -> { if (mine == listRequest) {
+                    show(title, cards(found), found.isEmpty() ? empty : "");
+                    if ("TRENDING DISCOVERY".equals(title)) status("Discovery search results — not an official or ranked trending chart.");
+                }});
             } catch (ResolveException e) {
                 main.post(() -> { if (mine == listRequest) status(message(e)); });
             }
@@ -568,6 +598,26 @@ public final class MainActivity extends Activity {
         token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         token.setText(library.backupToken());
         content.addView(token);
+        android.widget.CheckBox autoplay = new android.widget.CheckBox(this);
+        autoplay.setText("Autoplay next video");
+        autoplay.setTextColor(TEXT);
+        autoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        autoplay.setChecked(library.autoplay());
+        content.addView(autoplay);
+        TextView quality = text("Default quality · " + (library.maxHeight() == 0 ? "Audio only" : library.maxHeight() + "p"), 14, GOLD);
+        quality.setPadding(0, dp(12), 0, dp(8));
+        quality.setOnClickListener(v -> {
+            String[] choices = {"144p", "240p", "360p", "480p", "720p", "1080p", "Audio only"};
+            int[] heights = {144, 240, 360, 480, 720, 1080, 0};
+            new AlertDialog.Builder(this).setTitle("Default playback quality").setItems(choices, (dialog, which) -> {
+                library.maxHeight(heights[which]);
+                quality.setText("Default quality · " + choices[which]);
+            }).show();
+        });
+        content.addView(quality);
+        TextView privacy = text("Saved videos, follows and history stay on this device. No account is required.", 12, DIM);
+        privacy.setPadding(0, dp(8), 0, dp(8));
+        content.addView(privacy);
         TextView legal = text("Open-source licences & credits", 14, GOLD);
         legal.setPadding(0, dp(14), 0, dp(8));
         legal.setOnClickListener(v -> showLegalNotices());
@@ -575,7 +625,9 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Settings").setView(content)
                 .setPositiveButton("Save", (d, w) -> {
                     library.backupToken(token.getText().toString());
+                    library.autoplay(autoplay.isChecked());
                     app().rebuildEngine();
+                    labels();
                 })
                 .setNeutralButton("Clear history", (d, w) -> { library.clearHistory(); home(); })
                 .setNegativeButton("Cancel", null)

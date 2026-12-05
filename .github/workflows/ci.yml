@@ -32,5 +32,5 @@ jobs:
         run: gradle :core:jar :dhara:jar :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: drishya-apk
+          name: ay-srot-apk
           path: app/build/outputs/apk/debug/*.apk

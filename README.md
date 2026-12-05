@@ -1,23 +1,26 @@
 # AY+ Srot (स्रोत) · A² presents
 
-One resilient audio-source engine over two independent extractors.
+AY+ Srot (स्रोत) is the complete video discovery and playback application, powered by a resilient audio/video source engine over two independent extractors.
 
-![AY+ Drishya playing a generated test clip](docs/drishya.png)
+![AY+ Srot playing a generated test clip](docs/drishya.png)
 
 | Part | What it is |
 |---|---|
 | `core/` | Original Java engine, no dependencies: routing, hedging, circuit breaker, expiry-aware cache, strict input parsing |
 | `dhara/` | Adapter over NewPipeExtractor, runs in-process (Android or JVM) |
 | `setu/` | Small authenticated Python service over yt-dlp; `core` includes its client |
-| `setu/srot_setu/web/` | **AY+ Drishya** web app, served by Setu |
-| `app/` | **AY+ Drishya** native Android app: Dhara inside, Setu as optional backup |
+| `setu/srot_setu/web/` | **AY+ Srot** web app, served by Setu; Drishya is its visual/interface component |
+| `app/` | **AY+ Srot** native Android app: Dhara inside, Setu as optional backup |
 
-## AY+ Drishya for Android
-Search, video and audio-only playback, quality and speed, background playback with media controls,
-queue, autoplay, resume, save, follow, history, full screen and pop out. Android 8.0+.
+## AY+ Srot for Android
+
+**Product identity:** AY+ Srot is the whole application. Drishya is the visual/interface organ; Setu is the connectivity/service organ.
+Search, Trending discovery, topic-based Explore, local Library and Settings, video and audio-only playback,
+quality and speed, background playback with media controls, queue, autoplay, resume, save, follow,
+history, full screen and pop out. Android 8.0+.
 No Termux is needed. To add the backup, run Setu and paste its token in Settings.
 
-Build: `gradle :app:assembleDebug` (JDK 17, Gradle 9.6, Android SDK), or take the `drishya-apk`
+Build: `gradle :app:assembleDebug` (JDK 17, Gradle 9.6, Android SDK), or take the `ay-srot-apk`
 artifact from the CI run. Debug builds from different CI runs are signed with different keys, so
 installing a newer one means uninstalling the old one, which erases the app's saved library.
 
@@ -31,10 +34,11 @@ The Android app exposes its open-source licence information in Settings. These
 notices apply to the source distribution and any privately distributed builds,
 where applicable.
 
-## AY+ Drishya web app
+## AY+ Srot web app
 Start Setu (below) and open the private link it prints, on the same device.
 
 - True-black interface with its own player; installable to the home screen
+- Home, Trending discovery (clearly labelled as search discovery, not an official chart), Explore topics, Library and Settings
 - Search with recent suggestions, quality and speed, audio-only, loop, sleep timer, full screen, pop out
 - Double-tap to skip 10 seconds; mini player while browsing
 - Queue, autoplay, resume where you left off
@@ -85,12 +89,11 @@ The Java client needs the same token. Setu listens on 127.0.0.1 only and has no 
 ## Test
 `bash test.sh` runs offline tests with a stand-in for yt-dlp.
 
-## Status (0.1.0)
-- Tested offline: core engine, Setu service, and the Java client talking to it.
-- Drishya tested in desktop Chromium at phone width with generated clips, not real videos.
-- Android app: syntax-checked only; never compiled or run.
-- Not yet verified: Dhara compiling against the real library (CI does this), any live request
-  to the online source, and running on Android.
+## Verification status
+- Offline regression suite and licensing audit are run with `bash test.sh`.
+- The Android project is built by the GitHub Actions CI workflow; use its `ay-srot-apk` artifact.
+- Live online-source availability varies by provider, region and time; search results are not an official trending chart.
+- The Trending page is explicitly a discovery search, not a claim of official platform-wide rankings.
 
 ## Licence and responsible use
 GPL-3.0-or-later; see `LICENSE` and `NOTICE.md`. Apps that include Dhara must comply

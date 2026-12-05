@@ -31,6 +31,6 @@ gh run watch
 ```
 Two jobs run: `test` and `build`.
 
-- **Passed:** open the repo in a browser, then Actions, the latest run, Artifacts, `drishya-apk`.
+- **Passed:** open the repo in a browser, then Actions, the latest run, Artifacts, `ay-srot-apk`.
   Unzip it and install the APK.
 - **Failed:** get the error lines with `gh run view --log-failed | tail -n 80`

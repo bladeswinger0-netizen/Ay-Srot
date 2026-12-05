@@ -10,10 +10,10 @@
         android:name=".App"
         android:allowBackup="false"
         android:icon="@drawable/icon"
-        android:label="AY+ Drishya"
+        android:label="AY+ Srot"
         android:networkSecurityConfig="@xml/network"
         android:enableOnBackInvokedCallback="false"
-        android:theme="@style/Drishya">
+        android:theme="@style/Srot">
         <activity
             android:name=".MainActivity"
             android:exported="true"

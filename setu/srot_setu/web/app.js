@@ -6,8 +6,16 @@ const video = $('video'), audio = $('audio'), player = $('player'), stage = $('s
 
 // Everything personal stays on this device.
 const store = {
-  get(key, fallback) { try { return JSON.parse(localStorage.getItem('drishya.' + key)) ?? fallback; } catch { return fallback; } },
-  set(key, value) { try { localStorage.setItem('drishya.' + key, JSON.stringify(value)); } catch { /* private mode */ } }
+  get(key, fallback) {
+    try {
+      const current = localStorage.getItem('srot.' + key);
+      const old = localStorage.getItem('drishya.' + key);
+      return JSON.parse(current ?? old) ?? fallback;
+    } catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem('srot.' + key, JSON.stringify(value)); } catch { /* private mode */ }
+  }
 };
 let token = location.hash.slice(1);
 if (token) { store.set('token', token); history.replaceState(null, '', '/'); }
@@ -75,15 +83,18 @@ function minimise(on) {
   player.classList.toggle('mini', on && !!current);
 }
 
-async function search(text) {
+async function search(text, heading) {
   const mine = ++viewRequest;
-  minimise(true); mark(''); $('tools').hidden = true; scrollTo(0, 0);
+  minimise(true); mark(''); $('tools').hidden = true; $('settings-panel').hidden = true; scrollTo(0, 0);
   show('', [], 'Searching…');
   const recent = [text, ...store.get('searches', []).filter(s => s !== text)].slice(0, 12);
   store.set('searches', recent); suggestions();
   try {
     const items = await api('/api/search?limit=24&q=' + encodeURIComponent(text));
-    if (mine === viewRequest) show('Results for ' + text, cards(items), 'Nothing found.');
+    if (mine === viewRequest) {
+      show(heading || ('Results for ' + text), cards(items), 'Nothing found.');
+      if (heading === 'Trending discovery') $('status').textContent = 'Discovery search results — not an official or ranked trending chart.';
+    }
   } catch (e) { if (mine === viewRequest) $('status').textContent = e.message; }
 }
 
@@ -96,8 +107,31 @@ function mark(name) {
 function go(name) {
   view = name; ++viewRequest; minimise(true); mark(name); scrollTo(0, 0);
   $('tools').hidden = name !== 'history';
+  $('settings-panel').hidden = name !== 'settings';
   const seen = store.get('history', []);
-  if (name === 'home') show(seen.length ? 'Watch again' : '', cards(seen.slice(0, 12)), 'Search to start watching.');
+  if (name !== 'settings') $('settings-panel').hidden = true;
+  if (name === 'home') show(seen.length ? 'Watch again' : 'Welcome to AY+ Srot', cards(seen.slice(0, 12)), 'Search for videos, music, creators or anything you want to watch.');
+  if (name === 'trending') search('trending videos India', 'Trending discovery');
+  if (name === 'explore') {
+    const topics = ['Music', 'Gaming', 'News', 'Sports', 'Education', 'Entertainment',
+      'Technology', 'Travel', 'Science', 'Comedy', 'Podcasts', 'Devotional'];
+    show('Explore topics', topics.map(topic => row(topic, 'Discover ' + topic.toLowerCase() + ' videos',
+      () => search(topic, topic + ' · Explore'))), '');
+  }
+  if (name === 'library') {
+    const groups = [
+      ['Saved', store.get('saved', []), 'Use Save on a video to keep it here.'],
+      ['History', seen, 'Videos you watch appear here.'],
+      ['Following', store.get('follows', []).map(c => ({ channel: c })), 'Follow a channel from its video.'],
+      ['Queue', queue, 'Use + Queue on any video.']
+    ];
+    show('Your library · stored on this device', groups.map(([label, items, empty]) =>
+      row(label, items.length + (label === 'Following' ? ' channels' : ' videos'), () => {
+        if (label === 'Following') show('Following', items.map(x => row(x.channel, 'Show videos', () => search(x.channel))), empty);
+        else if (label === 'Queue') go('queue');
+        else show(label, cards(items), empty);
+      })), '');
+  }
   if (name === 'history') show('History', cards(seen), 'Videos you watch appear here.');
   if (name === 'saved') show('Saved', cards(store.get('saved', [])), 'Use Save on a video to keep it here.');
   if (name === 'follows') show('Following', store.get('follows', []).map(c => row(c, 'Show videos', () => search(c))),
@@ -105,6 +139,13 @@ function go(name) {
   if (name === 'queue') show('Up next', queue.map((v, i) => row(v.title, v.channel,
     () => { queue.splice(i, 1); open(v); }, v, { label: 'Remove', run: () => { queue.splice(i, 1); go('queue'); } })),
     'Use + Queue on any video.');
+  if (name === 'settings') {
+    $('tools').hidden = true;
+    $('settings-autoplay').textContent = 'Autoplay ' + (store.get('autoplay', true) ? 'on' : 'off');
+    $('settings-autoplay').setAttribute('aria-pressed', store.get('autoplay', true));
+    $('settings-quality').value = String(store.get('height', 720));
+    show('Settings', [], '');
+  }
 }
 
 function unload() {
@@ -296,7 +337,7 @@ $('export').onclick = () => {
   const data = Object.fromEntries(['saved', 'follows', 'history'].map(k => [k, store.get(k, [])]));
   const a = el('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }));
-  a.download = 'drishya-backup.json'; a.click();
+  a.download = 'ay-srot-backup.json'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
 $('import').onclick = () => $('file').click();
@@ -315,6 +356,26 @@ $('file').onchange = async () => {
   } catch { $('status').textContent = 'That file is not a valid backup.'; }
   $('file').value = '';
 };
+
+$('settings-autoplay').onclick = () => {
+  store.set('autoplay', !store.get('autoplay', true));
+  $('settings-autoplay').textContent = 'Autoplay ' + (store.get('autoplay', true) ? 'on' : 'off');
+  $('settings-autoplay').setAttribute('aria-pressed', store.get('autoplay', true));
+  toggles();
+};
+$('settings-quality').onchange = () => {
+  store.set('height', Number($('settings-quality').value));
+  if (current) {
+    const wanted = store.get('height', 720);
+    const index = current.videos.findIndex(v => v.height <= wanted);
+    $('quality').value = wanted === 0 && current.audio ? 'audio' : index >= 0 ? String(index) : String(Math.max(0, current.videos.length - 1));
+    play(video.currentTime);
+  }
+};
+$('settings-export').onclick = () => $('export').click();
+$('settings-import').onclick = () => $('import').click();
+$('settings-wipe').onclick = () => $('wipe').click();
+
 $('wipe').onclick = () => {
   if (!confirm('Clear watch history, resume points and recent searches?')) return;
   for (const key of ['history', 'searches']) store.set(key, []);
