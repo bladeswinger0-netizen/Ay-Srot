@@ -994,13 +994,22 @@ public final class MainActivity extends Activity {
 
     private App app() { return (App) getApplication(); }
 
+    /** The real cause in a few words, so a failure can be reported instead of guessed at. */
+    private static String detail(Throwable e) {
+        Throwable root = e;
+        while (root.getCause() != null && root.getCause() != root) root = root.getCause();
+        String text = root.getMessage() == null ? "" : ": " + root.getMessage().replaceAll("\\s+", " ");
+        if (text.length() > 90) text = text.substring(0, 90) + "…";
+        return "\n[" + root.getClass().getSimpleName() + text + "]";
+    }
+
     private static String message(ResolveException e) {
         switch (e.kind) {
             case UNAVAILABLE: return "This video is not available.";
             case BLOCKED: return "The online service refused the request. Try again later.";
             case NETWORK: return "No connection to the online service.";
             case TIMEOUT: return "The online service took too long.";
-            default: return "Could not load this. The app may need an update.";
+            default: return "Could not load this. The app may need an update." + detail(e);
         }
     }
 

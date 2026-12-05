@@ -10,5 +10,6 @@
 - Android: captions (WebVTT, from the source; choose in the player menu), loop and sleep timer in the same single menu.
 - Android: queue upgrade (shuffle, clear, move up/down, play next, play now), saved-queue and local playlists (add via hold menu, play all, delete), refreshed rounded-card list styling.
 - Setu/Core: channel id on tracks; /channel/videos, /channel/playlists, /playlist, /api/channel, /api/playlist; caption rows; strict id validation. Tests: 19 Python, 51 Java/bridge checks.
+- Dhara: views, date, channel and captions are now fail-safe extras that can never stop a video from loading. Load errors now show the real cause in brackets.
 - Fixed speed label (1.25x was shown as 1.3x).
 - Tests: 36 offline checks pass (was 32).
