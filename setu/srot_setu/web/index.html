@@ -25,6 +25,20 @@
     <div id="stage">
       <video id="video" playsinline></video>
       <audio id="audio" preload="auto"></audio>
+      <button id="player-settings-toggle" class="player-settings-toggle" aria-label="Player settings"
+        aria-expanded="false" aria-controls="player-settings">⚙</button>
+      <div id="player-settings" class="player-settings" hidden aria-label="Player settings">
+        <div class="player-settings-head"><strong>Playback settings</strong><button id="player-settings-close" aria-label="Close settings">✕</button></div>
+        <label>Quality<select id="quality" aria-label="Quality"></select></label>
+        <label>Playback speed<select id="speed" aria-label="Speed"></select></label>
+        <label>Sleep timer<select id="sleep" aria-label="Sleep timer">
+          <option value="0">Off</option><option value="15">15 minutes</option>
+          <option value="30">30 minutes</option><option value="60">60 minutes</option>
+        </select></label>
+        <button id="autoplay"></button>
+        <button id="loop"></button>
+        <button id="pip">Pop out</button>
+      </div>
       <div id="controls">
         <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Seek">
         <div class="bar">
@@ -48,17 +62,6 @@
         <button id="channel"></button>
         <button id="follow"></button>
         <button id="save"></button>
-      </div>
-      <div class="chips">
-        <select id="quality" aria-label="Quality"></select>
-        <select id="speed" aria-label="Speed"></select>
-        <select id="sleep" aria-label="Sleep timer">
-          <option value="0">Sleep off</option><option value="15">Sleep 15 min</option>
-          <option value="30">Sleep 30 min</option><option value="60">Sleep 60 min</option>
-        </select>
-        <button id="autoplay"></button>
-        <button id="loop"></button>
-        <button id="pip">Pop out</button>
       </div>
       <details><summary>About</summary><p id="about"></p></details>
     </div>

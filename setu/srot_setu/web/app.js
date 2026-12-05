@@ -152,7 +152,7 @@ function unload() {
   for (const m of [video, audio]) { m.pause(); m.removeAttribute('src'); m.load(); }
 }
 function close() {
-  remember(); ++playRequest; current = null; unload();
+  closePlayerSettings(); remember(); ++playRequest; current = null; unload();
   player.hidden = true; player.classList.remove('mini');
 }
 
@@ -175,9 +175,9 @@ function labels() {
 }
 function toggles() {
   const auto = store.get('autoplay', true);
-  $('autoplay').textContent = 'Autoplay ' + (auto ? 'on' : 'off');
+  $('autoplay').textContent = 'Autoplay · ' + (auto ? 'On' : 'Off');
   $('autoplay').setAttribute('aria-pressed', auto);
-  $('loop').textContent = 'Loop ' + (video.loop ? 'on' : 'off');
+  $('loop').textContent = 'Loop · ' + (video.loop ? 'On' : 'Off');
   $('loop').setAttribute('aria-pressed', video.loop);
 }
 
@@ -292,6 +292,25 @@ stage.addEventListener('focusin', wake);
 function expand() { ++viewRequest; mark(''); $('tools').hidden = true; player.classList.remove('mini'); scrollTo(0, 0);
   show(related.length ? 'More like this' : '', cards(related), ''); }
 
+const playerSettings = $('player-settings');
+const settingsToggle = $('player-settings-toggle');
+function closePlayerSettings() {
+  playerSettings.hidden = true;
+  settingsToggle.setAttribute('aria-expanded', 'false');
+}
+settingsToggle.onclick = () => {
+  playerSettings.hidden = !playerSettings.hidden;
+  settingsToggle.setAttribute('aria-expanded', String(!playerSettings.hidden));
+  wake();
+};
+$('player-settings-close').onclick = closePlayerSettings;
+document.addEventListener('pointerdown', e => {
+  if (!playerSettings.hidden && !playerSettings.contains(e.target) && e.target !== settingsToggle)
+    closePlayerSettings();
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closePlayerSettings();
+});
 $('toggle').onclick = $('miniToggle').onclick = toggle;
 $('back').onclick = () => skip(-10);
 $('forward').onclick = () => skip(10);
@@ -307,7 +326,10 @@ $('pip').hidden = !document.pictureInPictureEnabled;
 $('pip').onclick = () => video.requestPictureInPicture().catch(() => { $('status').textContent = 'Pop out is not available now.'; });
 $('speed').replaceChildren(...[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map(r => new Option(r + '×', r)));
 $('speed').value = store.get('speed', 1);
-$('speed').onchange = () => { video.playbackRate = video.defaultPlaybackRate = Number($('speed').value); store.set('speed', Number($('speed').value)); };
+$('speed').onchange = () => {
+  video.playbackRate = video.defaultPlaybackRate = Number($('speed').value);
+  store.set('speed', Number($('speed').value)); closePlayerSettings();
+};
 $('sleep').onchange = () => {
   clearTimeout(sleepTimer);
   const minutes = Number($('sleep').value);
@@ -318,7 +340,7 @@ $('loop').onclick = () => { video.loop = !video.loop; toggles(); };
 $('quality').onchange = () => {
   const v = current.videos[$('quality').value];
   store.set('height', v ? v.height : 0);
-  retried = false; $('status').textContent = ''; play(video.currentTime);
+  retried = false; $('status').textContent = ''; play(video.currentTime); closePlayerSettings();
 };
 $('follow').onclick = () => {
   if (!current) return;

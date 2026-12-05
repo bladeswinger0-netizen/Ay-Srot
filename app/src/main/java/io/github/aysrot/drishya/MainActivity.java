@@ -18,6 +18,7 @@ import android.os.Looper;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.widget.FrameLayout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -56,8 +57,8 @@ import io.github.aysrot.core.Track;
 import io.github.aysrot.core.VideoSource;
 
 public final class MainActivity extends Activity {
-    private static final int GOLD = Color.rgb(217, 189, 122), DIM = Color.rgb(141, 137, 163),
-            TEXT = Color.rgb(236, 233, 225), CARD = Color.rgb(12, 11, 18), LINE = Color.rgb(33, 30, 51);
+    private static final int GOLD = Color.rgb(210, 184, 126), DIM = Color.rgb(153, 148, 139),
+            TEXT = Color.rgb(244, 240, 231), CARD = Color.rgb(18, 17, 19), LINE = Color.rgb(54, 48, 39);
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService work = Executors.newCachedThreadPool();
@@ -78,7 +79,7 @@ public final class MainActivity extends Activity {
     private LinearLayout root, header, watch, actions, tabs;
     private PlayerView playerView;
     private TextView nowTitle, heading, status;
-    private TextView followButton, saveButton, qualityButton, speedButton, autoButton;
+    private TextView followButton, saveButton, playerSettingsButton;
     private EditText query;
     private ListView list;
 
@@ -202,7 +203,7 @@ public final class MainActivity extends Activity {
 
     private void buildScreen() {
         root = column();
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(Color.rgb(8, 8, 9));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -244,10 +245,23 @@ public final class MainActivity extends Activity {
         watch.setVisibility(View.GONE);
         playerView = new PlayerView(this);
         playerView.setBackgroundColor(Color.BLACK);
+        playerView.setControllerShowTimeoutMs(3200);
+        playerView.setControllerHideOnTouch(true);
         playerView.setShowNextButton(false);
         playerView.setShowPreviousButton(false);
         playerView.setFullscreenButtonClickListener(this::setFullscreen);
-        watch.addView(playerView, new LinearLayout.LayoutParams(-1, videoHeight()));
+        FrameLayout playerStage = new FrameLayout(this);
+        playerStage.setBackgroundColor(Color.BLACK);
+        playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
+        playerSettingsButton = text("⚙", 21, TEXT);
+        playerSettingsButton.setGravity(Gravity.CENTER);
+        playerSettingsButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
+        FrameLayout.LayoutParams gearParams = new FrameLayout.LayoutParams(dp(46), dp(46),
+                Gravity.TOP | Gravity.END);
+        gearParams.setMargins(0, dp(12), dp(12), 0);
+        playerStage.addView(playerSettingsButton, gearParams);
+        playerSettingsButton.setOnClickListener(v -> choosePlaybackSettings());
+        watch.addView(playerStage, new LinearLayout.LayoutParams(-1, videoHeight()));
         nowTitle = text("", 17, TEXT);
         nowTitle.setMaxLines(2);
         nowTitle.setPadding(dp(14), dp(10), dp(14), dp(4));
@@ -260,9 +274,6 @@ public final class MainActivity extends Activity {
         saveButton = addAction("Save", v -> {
             if (current != null) { library.toggleSaved(current.track); labels(); }
         });
-        qualityButton = addAction("Quality", v -> chooseQuality());
-        speedButton = addAction("1×", v -> chooseSpeed());
-        autoButton = addAction("Autoplay", v -> { library.autoplay(!library.autoplay()); labels(); });
         addAction("Next", v -> next());
         addAction("Pop out", v -> {
             if (current != null) enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
@@ -535,7 +546,7 @@ public final class MainActivity extends Activity {
         player.setMediaItem(item, atMs);
         player.prepare();
         player.play();
-        qualityButton.setText(video == null ? "Audio only" : video.height + "p");
+        // Current quality is shown in the in-player settings menu, not in the action row.
     }
 
     private void next() {
@@ -561,7 +572,6 @@ public final class MainActivity extends Activity {
     }
 
     private void labels() {
-        autoButton.setText(library.autoplay() ? "Autoplay on" : "Autoplay off");
         if (current == null) return;
         followButton.setText(library.follows().contains(current.track.artist) ? "Following ✓" : "Follow");
         saveButton.setText(library.isSaved(current.track.id) ? "Saved ✓" : "Save");
@@ -583,12 +593,29 @@ public final class MainActivity extends Activity {
 
     private void chooseSpeed() {
         if (player == null) return;
-        float[] speeds = {0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f};
-        String[] names = {"0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"};
-        new AlertDialog.Builder(this).setTitle("Speed").setItems(names, (d, i) -> {
-            player.setPlaybackSpeed(speeds[i]);
-            speedButton.setText(names[i]);
-        }).show();
+        float[] speeds = {0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
+        String[] names = {"0.25×", "0.5×", "0.75×", "Normal · 1×", "1.25×", "1.5×", "1.75×", "2×"};
+        new AlertDialog.Builder(this).setTitle("Playback speed").setItems(names, (d, i) ->
+                player.setPlaybackSpeed(speeds[i])).show();
+    }
+
+    private void choosePlaybackSettings() {
+        if (current == null || player == null) {
+            new AlertDialog.Builder(this).setTitle("Player settings")
+                    .setMessage("Start a video to access playback settings.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        String quality = library.maxHeight() == 0 ? "Audio only" : library.maxHeight() + "p maximum";
+        String speed = String.format(Locale.ROOT, "%.2g×", player.getPlaybackParameters().speed);
+        String[] items = {"Quality · " + quality, "Playback speed · " + speed,
+                "Autoplay · " + (library.autoplay() ? "On" : "Off")};
+        new AlertDialog.Builder(this).setTitle("Playback settings")
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) chooseQuality();
+                    else if (which == 1) chooseSpeed();
+                    else { library.autoplay(!library.autoplay()); choosePlaybackSettings(); }
+                }).show();
     }
 
     private void settings() {
