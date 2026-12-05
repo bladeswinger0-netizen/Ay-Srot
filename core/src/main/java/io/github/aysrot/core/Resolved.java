@@ -15,6 +15,8 @@ public final class Resolved {
     /** One per height, tallest first. */
     public final List<VideoSource> videos;
     public final String backend;
+    /** Subtitle tracks the source offered; empty when none. */
+    public final List<Caption> captions;
 
     public Resolved(Track track, List<AudioSource> sources, String backend) {
         this(track, sources, Collections.<VideoSource>emptyList(), backend);
@@ -25,6 +27,11 @@ public final class Resolved {
      * Silent streams are dropped when there is no separate audio to pair them with.
      */
     public Resolved(Track track, List<AudioSource> sources, List<VideoSource> videos, String backend) {
+        this(track, sources, videos, Collections.<Caption>emptyList(), backend);
+    }
+
+    public Resolved(Track track, List<AudioSource> sources, List<VideoSource> videos, List<Caption> captions,
+                    String backend) {
         Map<Integer, VideoSource> byHeight = new TreeMap<>(Collections.<Integer>reverseOrder());
         for (VideoSource v : videos) {
             if (!v.hasAudio && sources.isEmpty()) continue;
@@ -35,6 +42,7 @@ public final class Resolved {
         this.track = track;
         this.sources = Collections.unmodifiableList(new ArrayList<>(sources));
         this.backend = backend;
+        this.captions = Collections.unmodifiableList(new ArrayList<>(captions));
     }
 
     /** Tallest video not above the cap, else the shortest; null if there is no video. */

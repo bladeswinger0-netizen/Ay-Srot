@@ -12,4 +12,17 @@ public interface Backend {
 
     /** @param id an id already validated by {@link VideoId} */
     Resolved resolve(String id) throws ResolveException;
+
+    /** A channel's own uploads. Backends that cannot do this fail, and the next one is tried. */
+    default List<Track> channelVideos(String channelId, int limit) throws ResolveException {
+        throw new ResolveException(ResolveException.Kind.BROKEN, name() + " has no channel pages");
+    }
+
+    default List<PlaylistRef> channelPlaylists(String channelId, int limit) throws ResolveException {
+        throw new ResolveException(ResolveException.Kind.BROKEN, name() + " has no channel playlists");
+    }
+
+    default List<Track> playlistVideos(String playlistId, int limit) throws ResolveException {
+        throw new ResolveException(ResolveException.Kind.BROKEN, name() + " has no playlists");
+    }
 }

@@ -9,6 +9,7 @@
 | Pop-out dismissed but sound continues | onStop did nothing for a dismissed pop-out window. |
 | Close was an external chip, not in the player | Close lived in the action row; closing from full screen would have left the UI stuck in full screen. |
 | No views / upload date | Track, the Setu wire row, /api/* and the Dhara mapping carried only id, title, channel, duration. |
+| Pop-out window shows half the video (reported from a phone screenshot) | `playerStage` kept a fixed height of full-screen-width x 9/16 while only the inner view was resized; the pop-out had no aspect ratio. |
 | "1.3x" shown for 1.25x | `%.2g` rounding in the settings label. |
 
 ## Changes (14 files, no unrelated edits)

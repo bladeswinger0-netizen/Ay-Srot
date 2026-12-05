@@ -7,6 +7,7 @@ sys.path[:0] = [os.path.join(HERE, "fake"), os.path.join(HERE, "..")]
 from srot_setu import server  # noqa: E402
 
 TOKEN = "test-token-0123456789"
+CHANNEL = "UC" + "a" * 22
 
 
 class ServerTest(unittest.TestCase):
@@ -40,12 +41,12 @@ class ServerTest(unittest.TestCase):
         lines = self.get("/search?q=x")[2].splitlines()
         self.assertEqual(len(lines), 1)
         self.assertEqual([unquote(f) for f in lines[0].split("\t")],
-                         ["T", "abcdefghijk", "गीत\tTab & 100%", "A\nB", "61", "", ""])  # views/date unknown stay empty
+                         ["T", "abcdefghijk", "गीत\tTab & 100%", "A\nB", "61", "", "", ""])  # views/date unknown stay empty
 
     def test_resolve_reports_views_and_date_when_known(self):
         first = self.get("/resolve?id=abcdefghijk")[2].splitlines()[0]
         self.assertEqual([unquote(f) for f in first.split("\t")],
-                         ["T", "abcdefghijk", "Song + one", "Singer", "200", "1234567", "2024-02-29"])
+                         ["T", "abcdefghijk", "Song + one", "Singer", "200", "1234567", "2024-02-29", CHANNEL])
 
     def test_metadata_helpers_never_invent(self):
         self.assertIsNone(server.views_of({}))
@@ -63,6 +64,33 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((found["views"], found["uploadDate"]), (None, None))
         watched = json.loads(self.get("/api/watch?id=abcdefghijk")[2])
         self.assertEqual((watched["views"], watched["uploadDate"]), (1234567, "2024-02-29"))
+
+    def test_resolve_lists_captions_without_inventing(self):
+        rows = [[unquote(f) for f in l.split("\t")] for l in self.get("/resolve?id=abcdefghijk")[2].splitlines()]
+        caps = [r for r in rows if r[0] == "C"]
+        self.assertEqual(caps, [["C", "https://x.test/hi.vtt", "hi", "Hindi", "0"],
+                                ["C", "https://x.test/en.vtt", "en", "en", "1"]])  # no json3, no French machine track
+
+    def test_channel_pages(self):
+        vids = [[unquote(f) for f in l.split("\t")] for l in self.get(f"/channel/videos?id={CHANNEL}")[2].splitlines()]
+        self.assertEqual(vids, [["T", "abcdefghijk", "Up 1", "Singer", "5", "7", "", CHANNEL]])
+        lists = [[unquote(f) for f in l.split("\t")] for l in self.get(f"/channel/playlists?id={CHANNEL}")[2].splitlines()]
+        self.assertEqual(lists, [["P", "PLabcdefghij", "Mix & Match", "4"], ["P", "PLnocount0000", "No count", ""]])
+        inside = self.get("/playlist?id=PLabcdefghij")[2].splitlines()
+        self.assertEqual(len(inside), 1)
+        for bad in ("/channel/videos?id=short", "/channel/playlists?id=../x", "/playlist?id=a", "/api/channel?id=nope"):
+            self.assertEqual(self.get(bad)[0], 400)
+        self.assertEqual(self.get(f"/channel/videos?id={CHANNEL}", token="x")[0], 401)
+
+    def test_web_channel_and_playlist(self):
+        page = json.loads(self.get(f"/api/channel?id={CHANNEL}")[2])
+        self.assertEqual(page["name"], "Singer")
+        self.assertEqual([v["id"] for v in page["videos"]], ["abcdefghijk"])
+        self.assertEqual([(p["id"], p["count"]) for p in page["playlists"]], [("PLabcdefghij", 4), ("PLnocount0000", None)])
+        inner = json.loads(self.get("/api/playlist?id=PLabcdefghij")[2])
+        self.assertEqual(inner["videos"][0]["title"], "In list")
+        self.assertEqual(json.loads(self.get("/api/watch?id=abcdefghijk")[2])["channelId"], CHANNEL)
+        self.assertEqual(len(json.loads(self.get("/api/watch?id=abcdefghijk")[2])["captions"]), 2)
 
     def test_only_direct_audio(self):
         body = self.get("/resolve?id=abcdefghijk")[2]

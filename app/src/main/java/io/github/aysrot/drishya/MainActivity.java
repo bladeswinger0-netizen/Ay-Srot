@@ -45,6 +45,7 @@ import androidx.media3.ui.PlayerView;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -52,6 +53,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import io.github.aysrot.core.AudioSource;
+import io.github.aysrot.core.Caption;
+import io.github.aysrot.core.PlaylistRef;
 import io.github.aysrot.core.ResolveException;
 import io.github.aysrot.core.Resolved;
 import io.github.aysrot.core.Track;
@@ -75,11 +78,20 @@ public final class MainActivity extends Activity {
     private Resolved current;
     // Browsing and playback are counted apart so one never cancels the other.
     private int listRequest, playRequest;
-    private boolean retried, fullscreen;
+    private boolean retried, fullscreen, loop;
+    // Captions: index into current.captions, -1 = off. Sleep timer: pauses playback when it fires.
+    private int captionIndex = -1;
+    private long sleepEndsAt;
+    private final Runnable sleepStop = () -> {
+        sleepEndsAt = 0;
+        if (player != null) player.pause();
+        android.widget.Toast.makeText(this, "Sleep timer: paused", android.widget.Toast.LENGTH_SHORT).show();
+    };
 
     private LinearLayout root, header, watch, actions, tabs;
     private PlayerView playerView;
-    private TextView nowTitle, nowMeta, heading, status;
+    private FrameLayout playerStage;
+    private TextView nowTitle, nowChannel, nowMeta, heading, status;
     private TextView followButton, saveButton, closeButton;
     private EditText query;
     private ListView list;
@@ -101,8 +113,9 @@ public final class MainActivity extends Activity {
             LinearLayout view = (LinearLayout) reuse;
             if (view == null) {
                 view = new LinearLayout(MainActivity.this);
-                view.setPadding(dp(14), dp(8), dp(14), dp(8));
+                view.setPadding(dp(10), dp(10), dp(12), dp(10));
                 view.setGravity(Gravity.CENTER_VERTICAL);
+                view.setBackground(shape(Color.rgb(15, 14, 16), 16));
                 ImageView image = new ImageView(MainActivity.this);
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setBackground(shape(CARD, 12));
@@ -203,6 +216,7 @@ public final class MainActivity extends Activity {
         MediaController.releaseFuture(controllerFuture);
         // Once unbound, the service ends and releases its player and session.
         if (leaving) stopService(new Intent(this, PlaybackService.class));
+        main.removeCallbacks(sleepStop);
         work.shutdownNow();
         thumbs.close();
         super.onDestroy();
@@ -259,7 +273,7 @@ public final class MainActivity extends Activity {
         playerView.setShowNextButton(false);
         playerView.setShowPreviousButton(false);
         playerView.setFullscreenButtonClickListener(this::setFullscreen);
-        FrameLayout playerStage = new FrameLayout(this);
+        playerStage = new FrameLayout(this);
         playerStage.setBackgroundColor(Color.BLACK);
         playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
         // The one settings gear is the player's own, in its bottom bar beside full screen.
@@ -297,6 +311,14 @@ public final class MainActivity extends Activity {
         nowTitle.setMaxLines(2);
         nowTitle.setPadding(dp(14), dp(10), dp(14), dp(2));
         watch.addView(nowTitle);
+        nowChannel = text("", 14, GOLD);
+        nowChannel.setTypeface(Typeface.DEFAULT_BOLD);
+        nowChannel.setSingleLine(true);
+        nowChannel.setEllipsize(TextUtils.TruncateAt.END);
+        nowChannel.setPadding(dp(14), dp(2), dp(14), dp(2));
+        nowChannel.setVisibility(View.GONE);
+        nowChannel.setOnClickListener(v -> { if (current != null) openChannelOf(current.track); });
+        watch.addView(nowChannel);
         nowMeta = text("", 13, DIM);
         nowMeta.setMaxLines(2);
         nowMeta.setEllipsize(TextUtils.TruncateAt.END);
@@ -313,7 +335,7 @@ public final class MainActivity extends Activity {
         });
         addAction("Next", v -> next());
         addAction("Pop out", v -> {
-            if (current != null) enterPictureInPictureMode(new PictureInPictureParams.Builder().build());
+            if (current != null) enterPictureInPictureMode(pipParams());
         });
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
@@ -329,7 +351,10 @@ public final class MainActivity extends Activity {
         root.addView(status);
 
         list = new ListView(this);
-        list.setDivider(null);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        list.setDividerHeight(dp(8));
+        list.setClipToPadding(false);
+        list.setPadding(dp(10), dp(4), dp(10), dp(8));
         list.setAdapter(adapter);
         list.setOnItemClickListener((p, v, i, id) -> rows.get(i).tap.run());
         list.setOnItemLongClickListener((p, v, i, id) -> {
@@ -420,10 +445,8 @@ public final class MainActivity extends Activity {
         List<Row> out = new ArrayList<>();
         for (Track t : tracks) {
             String length = t.durationSeconds > 0 ? clock(t.durationSeconds) : "";
-            out.add(new Row(t.title, Meta.join(t.artist, Meta.views(t.viewCount), Meta.date(t.uploadDate), length), t.id, () -> open(t), () -> {
-                queue.add(t);
-                android.widget.Toast.makeText(this, "Added to queue", android.widget.Toast.LENGTH_SHORT).show();
-            }));
+            out.add(new Row(t.title, Meta.join(t.artist, Meta.views(t.viewCount), Meta.date(t.uploadDate), length), t.id,
+                    () -> open(t), () -> trackMenu(t)));
         }
         return out;
     }
@@ -466,6 +489,7 @@ public final class MainActivity extends Activity {
         out.add(new Row("History", library.tracks("history").size() + " videos", null,
                 () -> local("HISTORY", library.tracks("history"), "Videos you watch appear here."), null));
         out.add(new Row("Following", library.follows().size() + " channels", null, this::follows, null));
+        out.add(new Row("Playlists", library.playlistNames().size() + " playlists", null, this::showPlaylists, null));
         out.add(new Row("Queue", queue.size() + " videos", null, this::showQueue, null));
         show("YOUR LIBRARY · STORED ON THIS DEVICE", out, "");
     }
@@ -482,11 +506,183 @@ public final class MainActivity extends Activity {
     private void showQueue() {
         ++listRequest;
         List<Row> out = new ArrayList<>();
-        for (Track t : queue) {
-            out.add(new Row(t.title, Meta.join(t.artist, Meta.stats(t)), t.id, () -> { queue.remove(t); open(t); showQueue(); },
-                    () -> { queue.remove(t); showQueue(); }));
+        if (!queue.isEmpty()) {
+            out.add(new Row("⇄  Shuffle queue", queue.size() + " videos", null, () -> { Collections.shuffle(queue); showQueue(); }, null));
+            out.add(new Row("＋  Save queue as playlist", "Keep it in your library", null,
+                    () -> askName("Save queue as playlist", name -> {
+                        library.savePlaylist(name, new ArrayList<>(queue));
+                        toast("Saved playlist “" + name + "”");
+                    }), null));
+            out.add(new Row("✕  Clear queue", "Remove every video from Up next", null, () -> { queue.clear(); showQueue(); }, null));
         }
-        show("UP NEXT · HOLD TO REMOVE", out, "Hold any video to queue it.");
+        for (int i = 0; i < queue.size(); i++) {
+            Track t = queue.get(i);
+            out.add(new Row(t.title, Meta.join(t.artist, Meta.stats(t)), t.id,
+                    () -> { queue.remove(t); open(t); showQueue(); }, () -> queueItemMenu(t)));
+        }
+        show("UP NEXT · HOLD FOR OPTIONS", out, "Hold any video and choose Add to queue.");
+    }
+
+    private void queueItemMenu(Track t) {
+        String[] items = {"Play now", "Move up", "Move down", "Remove"};
+        new AlertDialog.Builder(this).setTitle(t.title).setItems(items, (d, which) -> {
+            int at = queue.indexOf(t);
+            if (at < 0) return;
+            if (which == 0) { queue.remove(t); open(t); }
+            else if (which == 1 && at > 0) Collections.swap(queue, at, at - 1);
+            else if (which == 2 && at < queue.size() - 1) Collections.swap(queue, at, at + 1);
+            else if (which == 3) queue.remove(t);
+            showQueue();
+        }).show();
+    }
+
+    /** Hold menu for any video in a list. */
+    private void trackMenu(Track t) {
+        List<String> items = new ArrayList<>(java.util.Arrays.asList("Play next", "Add to queue", "Add to playlist"));
+        if (!t.channelId.isEmpty() || !t.artist.isEmpty()) items.add("Open channel");
+        new AlertDialog.Builder(this).setTitle(t.title).setItems(items.toArray(new String[0]), (d, which) -> {
+            if (which == 0) { queue.add(0, t); toast("Playing next"); }
+            else if (which == 1) { queue.add(t); toast("Added to queue"); }
+            else if (which == 2) addToPlaylist(t);
+            else openChannelOf(t);
+        }).show();
+    }
+
+    private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
+
+    private void askName(String title, java.util.function.Consumer<String> done) {
+        EditText name = new EditText(this);
+        name.setSingleLine(true);
+        name.setHint("Playlist name");
+        name.setTextColor(TEXT);
+        name.setHintTextColor(DIM);
+        new AlertDialog.Builder(this).setTitle(title).setView(name)
+                .setPositiveButton("Save", (d, w) -> {
+                    String n = name.getText().toString().trim();
+                    if (!n.isEmpty() && n.length() <= 60) done.accept(n);
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void addToPlaylist(Track t) {
+        List<String> names = library.playlistNames();
+        List<String> items = new ArrayList<>(names);
+        items.add("New playlist…");
+        new AlertDialog.Builder(this).setTitle("Add to playlist").setItems(items.toArray(new String[0]), (d, which) -> {
+            if (which < names.size()) {
+                String name = names.get(which);
+                List<Track> list = library.playlist(name);
+                for (Track x : list) if (x.id.equals(t.id)) { toast("Already in “" + name + "”"); return; }
+                list.add(t);
+                library.savePlaylist(name, list);
+                toast("Added to “" + name + "”");
+            } else {
+                askName("New playlist", name -> { library.savePlaylist(name, Collections.singletonList(t)); toast("Saved in “" + name + "”"); });
+            }
+        }).show();
+    }
+
+    // ---- your playlists ----
+
+    private void showPlaylists() {
+        ++listRequest;
+        List<Row> out = new ArrayList<>();
+        for (String name : library.playlistNames()) {
+            out.add(new Row(name, library.playlist(name).size() + " videos", null, () -> showPlaylist(name),
+                    () -> new AlertDialog.Builder(this).setTitle("Delete “" + name + "”?")
+                            .setPositiveButton("Delete", (d, w) -> { library.deletePlaylist(name); showPlaylists(); })
+                            .setNegativeButton("Keep", null).show()));
+        }
+        show("PLAYLISTS · HOLD TO DELETE", out, "Hold any video and choose Add to playlist.");
+    }
+
+    private void showPlaylist(String name) {
+        ++listRequest;
+        List<Track> tracks = library.playlist(name);
+        List<Row> out = new ArrayList<>();
+        if (!tracks.isEmpty()) out.add(new Row("▶  Play all", tracks.size() + " videos", null, () -> playAll(tracks), null));
+        for (Track t : tracks) {
+            out.add(new Row(t.title, Meta.join(t.artist, Meta.stats(t)), t.id, () -> open(t), () ->
+                    new AlertDialog.Builder(this).setTitle(t.title).setItems(new String[]{"Remove from playlist"}, (d, w) -> {
+                        List<Track> rest = new ArrayList<>(tracks);
+                        rest.remove(t);
+                        library.savePlaylist(name, rest);
+                        showPlaylist(name);
+                    }).show()));
+        }
+        show("PLAYLIST · " + name.toUpperCase(Locale.ROOT), out, "This playlist is empty.");
+    }
+
+    private void playAll(List<Track> tracks) {
+        if (tracks.isEmpty()) return;
+        queue.clear();
+        queue.addAll(tracks.subList(1, tracks.size()));
+        open(tracks.get(0));
+    }
+
+    // ---- channel pages ----
+
+    private void openChannelOf(Track t) {
+        if (t.channelId.isEmpty()) { search(t.artist); return; }  // no channel id known: fall back to a name search
+        openChannel(t.channelId, t.artist);
+    }
+
+    private void openChannel(String channelId, String name) {
+        int mine = ++listRequest;
+        show("", new ArrayList<>(), "Loading channel…");
+        work.execute(() -> {
+            List<Track> videos = new ArrayList<>();
+            List<PlaylistRef> lists = new ArrayList<>();
+            ResolveException failure = null;
+            try { videos = app().engine().channelVideos(channelId, 40); } catch (ResolveException e) { failure = e; }
+            try { lists = app().engine().channelPlaylists(channelId, 40); } catch (ResolveException e) { if (failure == null) failure = e; }
+            List<Track> v = videos;
+            List<PlaylistRef> l = lists;
+            ResolveException f = failure;
+            main.post(() -> {
+                if (mine != listRequest) return;
+                if (v.isEmpty() && l.isEmpty() && f != null) {
+                    show("", new ArrayList<>(), "");
+                    status(f.kind == ResolveException.Kind.BROKEN
+                            ? "Channel pages need the backup service (Setu). Add its token in Settings."
+                            : message(f));
+                    return;
+                }
+                List<Row> out = new ArrayList<>();
+                if (!l.isEmpty()) out.add(new Row("☰  Playlists", l.size() + " on this channel", null,
+                        () -> showChannelPlaylists(channelId, name, l), null));
+                if (!v.isEmpty()) out.add(new Row("▶  Play all uploads", v.size() + " videos", null, () -> playAll(v), null));
+                out.addAll(cards(v));
+                show("CHANNEL · " + (name.isEmpty() ? "" : name.toUpperCase(Locale.ROOT)), out, "Nothing to show for this channel.");
+            });
+        });
+    }
+
+    private void showChannelPlaylists(String channelId, String channelName, List<PlaylistRef> lists) {
+        ++listRequest;
+        List<Row> out = new ArrayList<>();
+        for (PlaylistRef p : lists) {
+            out.add(new Row(p.title, p.count >= 0 ? p.count + " videos" : "Playlist", null, () -> openRemotePlaylist(p), null));
+        }
+        show("PLAYLISTS · " + channelName.toUpperCase(Locale.ROOT), out, "No playlists.");
+    }
+
+    private void openRemotePlaylist(PlaylistRef p) {
+        int mine = ++listRequest;
+        show("", new ArrayList<>(), "Loading playlist…");
+        work.execute(() -> {
+            try {
+                List<Track> videos = app().engine().playlistVideos(p.id, 50);
+                main.post(() -> {
+                    if (mine != listRequest) return;
+                    List<Row> out = new ArrayList<>();
+                    if (!videos.isEmpty()) out.add(new Row("▶  Play all", videos.size() + " videos", null, () -> playAll(videos), null));
+                    out.addAll(cards(videos));
+                    show("PLAYLIST · " + p.title.toUpperCase(Locale.ROOT), out, "This playlist is empty.");
+                });
+            } catch (ResolveException e) {
+                main.post(() -> { if (mine == listRequest) status(message(e)); });
+            }
+        });
     }
 
     private void search(String q) { search(q, "RESULTS", "Nothing found."); }
@@ -518,6 +714,7 @@ public final class MainActivity extends Activity {
         if (current != null) played.add(current.track.id);
         current = null;
         retried = false;
+        captionIndex = -1;
         if (player != null) player.stop();
         watch.setVisibility(View.VISIBLE);
         nowTitle.setText(t.title);
@@ -570,6 +767,12 @@ public final class MainActivity extends Activity {
         Bundle h = new Bundle();
         for (Map.Entry<String, String> e : headers.entrySet()) h.putString(e.getKey(), e.getValue());
         extras.putBundle(StreamFactory.HEADERS, h);
+        if (captionIndex >= 0 && captionIndex < current.captions.size()) {
+            Caption c = current.captions.get(captionIndex);
+            extras.putString(StreamFactory.CAPTION_URL, c.url);
+            extras.putString(StreamFactory.CAPTION_LANG, c.language);
+            extras.putString(StreamFactory.CAPTION_NAME, c.name);
+        }
 
         MediaItem item = new MediaItem.Builder()
                 .setMediaId(current.track.id)
@@ -581,6 +784,7 @@ public final class MainActivity extends Activity {
                         .setArtworkUri(Uri.parse("https://i.ytimg.com/vi/" + current.track.id + "/hqdefault.jpg"))
                         .build())
                 .build();
+        player.setRepeatMode(loop ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
         player.setMediaItem(item, atMs);
         player.prepare();
         player.play();
@@ -605,8 +809,11 @@ public final class MainActivity extends Activity {
         if (player != null) { player.stop(); player.clearMediaItems(); }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         nowTitle.setText("");
+        nowChannel.setText("");
+        nowChannel.setVisibility(View.GONE);
         nowMeta.setText("");
         nowMeta.setVisibility(View.GONE);
+        captionIndex = -1;
         watch.setVisibility(View.GONE);
         status("");
     }
@@ -616,7 +823,9 @@ public final class MainActivity extends Activity {
         long views = main.viewCount >= 0 || fallback == null ? main.viewCount : fallback.viewCount;
         String date = !main.uploadDate.isEmpty() || fallback == null ? main.uploadDate : fallback.uploadDate;
         String channel = !main.artist.isEmpty() || fallback == null ? main.artist : fallback.artist;
-        String line = Meta.join(channel, Meta.views(views), Meta.date(date));
+        String line = Meta.join(Meta.views(views), Meta.date(date));
+        nowChannel.setText(channel);
+        nowChannel.setVisibility(channel.isEmpty() ? View.GONE : View.VISIBLE);
         nowMeta.setText(line);
         nowMeta.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
     }
@@ -655,6 +864,30 @@ public final class MainActivity extends Activity {
                 player.setPlaybackSpeed(speeds[i])).show();
     }
 
+    private void chooseCaptions() {
+        if (current == null || current.captions.isEmpty()) return;
+        List<String> names = new ArrayList<>();
+        names.add("Off");
+        for (Caption c : current.captions) names.add(c.name + (c.auto ? " (auto-generated)" : ""));
+        new AlertDialog.Builder(this).setTitle("Captions").setItems(names.toArray(new String[0]), (d, which) -> {
+            captionIndex = which - 1;
+            retried = false;
+            play(player.getCurrentPosition());  // the caption is part of the media item, so reload at the same moment
+        }).show();
+    }
+
+    private void chooseSleep() {
+        String[] names = {"Off", "15 minutes", "30 minutes", "60 minutes"};
+        int[] minutes = {0, 15, 30, 60};
+        new AlertDialog.Builder(this).setTitle("Sleep timer").setItems(names, (d, which) -> {
+            main.removeCallbacks(sleepStop);
+            if (minutes[which] == 0) { sleepEndsAt = 0; return; }
+            sleepEndsAt = System.currentTimeMillis() + minutes[which] * 60_000L;
+            main.postDelayed(sleepStop, minutes[which] * 60_000L);
+            toast("Playback will pause in " + minutes[which] + " minutes");
+        }).show();
+    }
+
     private void choosePlaybackSettings() {
         if (current == null || player == null) {
             new AlertDialog.Builder(this).setTitle("Player settings")
@@ -665,13 +898,21 @@ public final class MainActivity extends Activity {
         String quality = library.maxHeight() == 0 ? "Audio only" : library.maxHeight() + "p maximum";
         String speed = new java.text.DecimalFormat("0.##", java.text.DecimalFormatSymbols.getInstance(Locale.ROOT))
                 .format(player.getPlaybackParameters().speed) + "×";
-        String[] items = {"Quality · " + quality, "Playback speed · " + speed,
-                "Autoplay · " + (library.autoplay() ? "On" : "Off")};
+        String captions = current.captions.isEmpty() ? "Not available"
+                : captionIndex < 0 ? "Off" : current.captions.get(captionIndex).name;
+        long left = sleepEndsAt - System.currentTimeMillis();
+        String sleep = sleepEndsAt == 0 || left <= 0 ? "Off" : (left + 59_999) / 60_000 + " min left";
+        String[] items = {"Quality · " + quality, "Playback speed · " + speed, "Captions · " + captions,
+                "Autoplay · " + (library.autoplay() ? "On" : "Off"), "Loop · " + (loop ? "On" : "Off"),
+                "Sleep timer · " + sleep};
         new AlertDialog.Builder(this).setTitle("Playback settings")
                 .setItems(items, (dialog, which) -> {
                     if (which == 0) chooseQuality();
                     else if (which == 1) chooseSpeed();
-                    else { library.autoplay(!library.autoplay()); choosePlaybackSettings(); }
+                    else if (which == 2) { if (current.captions.isEmpty()) toast("This video has no captions"); else chooseCaptions(); }
+                    else if (which == 3) { library.autoplay(!library.autoplay()); choosePlaybackSettings(); }
+                    else if (which == 4) { loop = !loop; player.setRepeatMode(loop ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF); choosePlaybackSettings(); }
+                    else chooseSleep();
                 }).show();
     }
 
@@ -777,10 +1018,13 @@ public final class MainActivity extends Activity {
     private void videoOnly(boolean on) {
         int visibility = on ? View.GONE : View.VISIBLE;
         for (View v : new View[]{header, heading, list, tabs, nowTitle, (View) actions.getParent()}) v.setVisibility(visibility);
+        nowChannel.setVisibility(on || nowChannel.getText().length() == 0 ? View.GONE : View.VISIBLE);
         if (on) status.setVisibility(View.GONE);
         // The details line only returns when it has something to say.
         nowMeta.setVisibility(on || nowMeta.getText().length() == 0 ? View.GONE : View.VISIBLE);
-        playerView.getLayoutParams().height = on ? ViewGroup.LayoutParams.MATCH_PARENT : videoHeight();
+        playerView.getLayoutParams().height = ViewGroup.LayoutParams.MATCH_PARENT;
+        playerStage.getLayoutParams().height = on ? ViewGroup.LayoutParams.MATCH_PARENT : videoHeight();
+        playerStage.requestLayout();
         if (on) watch.setLayoutParams(new LinearLayout.LayoutParams(-1, -1));
         else watch.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         playerView.requestLayout();
@@ -790,9 +1034,21 @@ public final class MainActivity extends Activity {
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         if (!fullscreen && !isInPictureInPictureMode()) {
-            playerView.getLayoutParams().height = videoHeight();
-            playerView.requestLayout();
+            playerStage.getLayoutParams().height = videoHeight();
+            playerStage.requestLayout();
         }
+    }
+
+    /** Pop-out window shaped like the video, kept inside the range Android accepts. */
+    private PictureInPictureParams pipParams() {
+        int w = 16, h = 9;
+        if (player != null && player.getVideoSize().width > 0 && player.getVideoSize().height > 0) {
+            w = player.getVideoSize().width;
+            h = player.getVideoSize().height;
+        }
+        double ratio = Math.max(0.42, Math.min(2.39, (double) w / h));
+        return new PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational((int) Math.round(ratio * 1000), 1000)).build();
     }
 
     @Override

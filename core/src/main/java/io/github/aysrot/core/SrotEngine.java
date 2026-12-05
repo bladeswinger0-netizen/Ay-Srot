@@ -79,6 +79,24 @@ public final class SrotEngine implements AutoCloseable {
         return route(b -> b.search(query.trim(), n));
     }
 
+    public List<Track> channelVideos(String channelId, int limit) throws ResolveException {
+        String id = Ids.channel(channelId);
+        int n = Math.max(1, Math.min(limit, 100));
+        return route(b -> b.channelVideos(id, n));
+    }
+
+    public List<PlaylistRef> channelPlaylists(String channelId, int limit) throws ResolveException {
+        String id = Ids.channel(channelId);
+        int n = Math.max(1, Math.min(limit, 100));
+        return route(b -> b.channelPlaylists(id, n));
+    }
+
+    public List<Track> playlistVideos(String playlistId, int limit) throws ResolveException {
+        String id = Ids.playlist(playlistId);
+        int n = Math.max(1, Math.min(limit, 100));
+        return route(b -> b.playlistVideos(id, n));
+    }
+
     public Resolved resolve(String idOrLink) throws ResolveException {
         String id = VideoId.parse(idOrLink);
         Cached hit = cache.get(id);

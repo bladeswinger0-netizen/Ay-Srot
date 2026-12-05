@@ -17,6 +17,8 @@ from urllib.parse import parse_qs, quote, urlsplit
 import yt_dlp
 
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+CHANNEL_ID = re.compile(r"UC[A-Za-z0-9_-]{22}")
+PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{10,64}")
 MAX_PARALLEL = 4
 _slots = threading.BoundedSemaphore(MAX_PARALLEL)
 WEB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
@@ -113,12 +115,36 @@ def date_of(info):
     return None
 
 
+def channel_id_of(info):
+    cid = info.get("channel_id") or info.get("uploader_id") or ""
+    return cid if isinstance(cid, str) and CHANNEL_ID.fullmatch(cid) else ""
+
+
 def track_row(info):
     views, date = views_of(info), date_of(info)
     return row("T", info.get("id") or "", info.get("title") or "",
                info.get("artist") or info.get("uploader") or info.get("channel") or "",
                int(info.get("duration") or 0),
-               "" if views is None else views, date or "")
+               "" if views is None else views, date or "", channel_id_of(info))
+
+
+def captions_of(info, limit=12):
+    """WebVTT tracks: every uploaded subtitle, plus machine captions in the video's own language only."""
+    out = []
+
+    def pick(table, auto, only=None):
+        for lang, items in (table or {}).items():
+            if only is not None and lang.split("-")[0] != only:
+                continue
+            for item in items or []:
+                if item.get("ext") == "vtt" and item.get("url"):
+                    out.append({"url": item["url"], "language": lang, "name": item.get("name") or lang, "auto": auto})
+                    break
+    pick(info.get("subtitles"), False)
+    spoken = (info.get("language") or "").split("-")[0] or None
+    if spoken:
+        pick(info.get("automatic_captions"), True, spoken)
+    return out[:limit]
 
 
 def search(query, limit):
@@ -145,14 +171,53 @@ def resolve(video_id):
         if (f.get("vcodec") not in (None, "none") and f.get("height")
                 and f.get("protocol") in ("http", "https") and f.get("url")):
             rows.append(row("V", f["url"], f["height"], int(f.get("acodec") not in (None, "none"))))
+    for c in captions_of(info):
+        rows.append(row("C", c["url"], c["language"], c["name"], int(c["auto"])))
     return rows
+
+
+def flat_info(url, limit):
+    opts = options(flat=True)
+    opts["playlistend"] = limit
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        return ydl.extract_info(url, download=False)
+
+
+def flat_entries(url, limit):
+    return flat_info(url, limit).get("entries") or []
+
+
+def channel_videos(channel_id, limit):
+    return [track_row(e) for e in flat_entries(f"https://www.youtube.com/channel/{channel_id}/videos", limit)
+            if e and VIDEO_ID.fullmatch(e.get("id") or "")]
+
+
+def playlist_videos(playlist_id, limit):
+    return [track_row(e) for e in flat_entries(f"https://www.youtube.com/playlist?list={playlist_id}", limit)
+            if e and VIDEO_ID.fullmatch(e.get("id") or "")]
+
+
+def playlist_card(e):
+    n = e.get("playlist_count") or e.get("n_entries")
+    return {"id": e.get("id") or "", "title": e.get("title") or "",
+            "count": int(n) if isinstance(n, (int, float)) and not isinstance(n, bool) and n >= 0 else None}
+
+
+def channel_playlists(channel_id, limit):
+    return [playlist_card(e) for e in flat_entries(f"https://www.youtube.com/channel/{channel_id}/playlists", limit)
+            if e and PLAYLIST_ID.fullmatch(e.get("id") or "")]
+
+
+def channel_playlist_rows(channel_id, limit):
+    return [row("P", p["id"], p["title"], "" if p["count"] is None else p["count"])
+            for p in channel_playlists(channel_id, limit)]
 
 
 def card(info):
     return {"id": info.get("id") or "", "title": info.get("title") or "",
             "channel": info.get("channel") or info.get("uploader") or "",
             "duration": int(info.get("duration") or 0),
-            "views": views_of(info), "uploadDate": date_of(info)}
+            "views": views_of(info), "uploadDate": date_of(info), "channelId": channel_id_of(info) or None}
 
 
 def web_search(query, limit):
@@ -160,6 +225,29 @@ def web_search(query, limit):
         info = ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
     return [card(e) for e in info.get("entries") or []
             if e and VIDEO_ID.fullmatch(e.get("id") or "")]
+
+
+def web_channel(channel_id, limit):
+    """A channel page: its uploads and its playlists. One half failing does not hide the other."""
+    out, failures = {"channelId": channel_id, "name": "", "videos": [], "playlists": []}, []
+    try:
+        info = flat_info(f"https://www.youtube.com/channel/{channel_id}/videos", limit)
+        out["name"] = info.get("channel") or info.get("uploader") or info.get("title") or ""
+        out["videos"] = [card(e) for e in info.get("entries") or [] if e and VIDEO_ID.fullmatch(e.get("id") or "")]
+    except Exception as e:
+        failures.append(e)
+    try:
+        out["playlists"] = channel_playlists(channel_id, limit)
+    except Exception as e:
+        failures.append(e)
+    if len(failures) == 2:
+        raise failures[0]
+    return out
+
+
+def web_playlist(playlist_id, limit):
+    return {"id": playlist_id, "videos": [card(e) for e in flat_entries(
+        f"https://www.youtube.com/playlist?list={playlist_id}", limit) if e and VIDEO_ID.fullmatch(e.get("id") or "")]}
 
 
 def web_watch(video_id):
@@ -184,6 +272,7 @@ def web_watch(video_id):
     audio_url = audio[1] if audio else None
     playable = [v for _, v in videos.values() if v["hasAudio"] or audio_url]
     return dict(card(info), description=(info.get("description") or "")[:5000], audio=audio_url,
+                captions=captions_of(info),
                 videos=sorted(playable, key=lambda v: v["height"], reverse=True))
 
 
@@ -209,6 +298,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, [row("OK")])
             if url.path == "/resolve" and VIDEO_ID.fullmatch(args.get("id", "")):
                 return self.run(resolve, args["id"])
+            limit = max(1, min(int(args.get("limit", "30")), 100))
+            if url.path == "/channel/videos" and CHANNEL_ID.fullmatch(args.get("id", "")):
+                return self.run(channel_videos, args["id"], limit)
+            if url.path == "/channel/playlists" and CHANNEL_ID.fullmatch(args.get("id", "")):
+                return self.run(channel_playlist_rows, args["id"], limit)
+            if url.path == "/playlist" and PLAYLIST_ID.fullmatch(args.get("id", "")):
+                return self.run(playlist_videos, args["id"], limit)
+            if url.path == "/api/channel" and CHANNEL_ID.fullmatch(args.get("id", "")):
+                return self.run(web_channel, args["id"], limit)
+            if url.path == "/api/playlist" and PLAYLIST_ID.fullmatch(args.get("id", "")):
+                return self.run(web_playlist, args["id"], limit)
             if url.path == "/api/watch" and VIDEO_ID.fullmatch(args.get("id", "")):
                 return self.run(web_watch, args["id"], fresh=args.get("fresh") == "1")
             query = args.get("q", "").strip()
@@ -220,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(400, error="BAD_INPUT")
 
     def run(self, job, *args, fresh=False):
-        web = job in (web_search, web_watch)
+        web = job in (web_search, web_watch, web_channel, web_playlist)
         key = (job.__name__, *args)
         hit = cached(key) if web and not fresh else None
         if hit is not None:

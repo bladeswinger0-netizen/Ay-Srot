@@ -31,7 +31,8 @@ final class Library {
                 JSONObject o = a.getJSONObject(i);
                 // Entries saved before views and dates existed read as unknown (-1 and "").
                 out.add(new Track(o.getString("id"), o.optString("title"), o.optString("artist"), o.optLong("duration"),
-                        o.has("views") ? o.optLong("views", -1) : -1, o.optString("uploadDate", "")));
+                        o.has("views") ? o.optLong("views", -1) : -1, o.optString("uploadDate", ""),
+                        o.optString("channelId", "")));
             }
         } catch (JSONException e) {
             // A damaged list reads as empty.
@@ -45,7 +46,7 @@ final class Library {
             for (Track t : tracks.subList(0, Math.min(tracks.size(), LIMIT))) {
                 a.put(new JSONObject().put("id", t.id).put("title", t.title)
                         .put("artist", t.artist).put("duration", t.durationSeconds)
-                        .put("views", t.viewCount).put("uploadDate", t.uploadDate));
+                        .put("views", t.viewCount).put("uploadDate", t.uploadDate).put("channelId", t.channelId));
             }
         } catch (JSONException e) {
             return;
@@ -94,6 +95,35 @@ final class Library {
         List<String> list = follows();
         if (!list.remove(channel)) list.add(0, channel);
         prefs.edit().putString("follows", new JSONArray(list).toString()).apply();
+    }
+
+    // ---- local playlists (named lists of videos, kept on this phone) ----
+
+    List<String> playlistNames() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(prefs.getString("playlist.names", "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
+        } catch (JSONException e) {
+            // A damaged list reads as empty.
+        }
+        return out;
+    }
+
+    List<Track> playlist(String name) { return tracks("playlist:" + name); }
+
+    /** Creates or replaces a playlist; an existing name is kept in place. */
+    void savePlaylist(String name, List<Track> tracks) {
+        List<String> names = playlistNames();
+        if (!names.contains(name)) names.add(0, name);
+        prefs.edit().putString("playlist.names", new JSONArray(names).toString()).apply();
+        write("playlist:" + name, new ArrayList<>(tracks));
+    }
+
+    void deletePlaylist(String name) {
+        List<String> names = playlistNames();
+        names.remove(name);
+        prefs.edit().putString("playlist.names", new JSONArray(names).toString()).remove("playlist:" + name).apply();
     }
 
     void clearHistory() { prefs.edit().remove("history").remove("positions").apply(); }

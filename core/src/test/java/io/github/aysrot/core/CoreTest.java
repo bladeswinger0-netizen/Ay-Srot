@@ -120,13 +120,42 @@ public final class CoreTest {
         check(plain.viewCount == -1 && plain.uploadDate.isEmpty(), "default metadata is unknown");
         check(new Track(id, "t", "a", 1, -9, null).viewCount == -1, "negative views are unknown");
 
+        String cid = "UC" + "a".repeat(22);
+        check(new Track(id, "t", "a", 1, 1, "", cid).channelId.equals(cid), "channel id kept");
+        check(new Track(id, "t", "a", 1, 1, "", "not-a-channel").channelId.isEmpty(), "bad channel id dropped");
+        for (String bad : new String[]{"", "short", "../x", cid + "x"}) {
+            boolean rejected = false;
+            try { Ids.channel(bad); } catch (ResolveException ex) { rejected = ex.kind == Kind.BAD_INPUT; }
+            check(rejected, "channel id rejected: " + bad);
+        }
+        check(Ids.playlist("PLabcdefghij").equals("PLabcdefghij"), "playlist id ok");
+        try (SrotEngine e = new SrotEngine(Collections.<Backend>singletonList(new Fake("plain")))) {
+            boolean unsupported = false;
+            try { e.channelVideos(cid, 5); } catch (ResolveException ex) { unsupported = ex.kind == Kind.BROKEN; }
+            check(unsupported, "backend without channel pages fails cleanly");
+            boolean bad = false;
+            try { e.playlistVideos("x", 5); } catch (ResolveException ex) { bad = ex.kind == Kind.BAD_INPUT; }
+            check(bad, "bad playlist id never reaches a backend");
+        }
+        check(new Resolved(plain, Collections.<AudioSource>emptyList(), Collections.<VideoSource>emptyList(), "z").captions.isEmpty(),
+                "no captions by default");
+
         String url = System.getenv("SROT_URL");
         if (url != null) {
             SetuBackend s = new SetuBackend(url, System.getenv("SROT_TOKEN"));
             Track t = s.search("x y&z", 5).get(0);
             check(t.title.equals("गीत\tTab & 100%") && t.artist.equals("A\nB"), "wire text");
             check(t.viewCount == -1 && t.uploadDate.isEmpty(), "unknown metadata stays unknown");
+            List<Track> up = s.channelVideos(cid, 5);
+            check(up.size() == 1 && up.get(0).channelId.equals(cid) && up.get(0).viewCount == 7, "wire channel videos");
+            List<PlaylistRef> lists = s.channelPlaylists(cid, 5);
+            check(lists.size() == 2 && lists.get(0).count == 4 && lists.get(1).count == -1
+                    && lists.get(0).title.equals("Mix & Match"), "wire channel playlists");
+            check(s.playlistVideos("PLabcdefghij", 5).get(0).title.equals("In list"), "wire playlist");
             Resolved real = s.resolve(id);
+            check(real.captions.size() == 2 && !real.captions.get(0).auto && real.captions.get(1).auto
+                    && real.captions.get(0).name.equals("Hindi"), "wire captions");
+            check(real.track.channelId.equals(cid), "wire channel id");
             check(real.track.viewCount == 1234567 && real.track.uploadDate.equals("2024-02-29"), "wire metadata");
             check(real.sources.size() == 2 && real.track.title.equals("Song + one"), "wire resolve");
             check(real.sources.get(0).url.equals("https://x.test/a?expire=4000000000&sig=a%3Db+c"), "url unchanged");

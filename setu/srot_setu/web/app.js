@@ -41,7 +41,8 @@ const clock = s => {
 };
 const entry = v => ({ id: v.id, title: v.title, channel: v.channel, duration: v.duration,
   views: Number.isInteger(v.views) && v.views >= 0 ? v.views : null,
-  uploadDate: typeof v.uploadDate === 'string' && v.uploadDate ? v.uploadDate.slice(0, 40) : null });
+  uploadDate: typeof v.uploadDate === 'string' && v.uploadDate ? v.uploadDate.slice(0, 40) : null,
+  channelId: typeof v.channelId === 'string' && /^UC[\w-]{22}$/.test(v.channelId) ? v.channelId : null });
 
 // Views and upload date: shown only when the service reported them, never guessed.
 const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 });
@@ -108,6 +109,34 @@ async function search(text, heading) {
       show(heading || ('Results for ' + text), cards(items), 'Nothing found.');
       if (heading === 'Trending discovery') $('status').textContent = 'Discovery search results — not an official or ranked trending chart.';
     }
+  } catch (e) { if (mine === viewRequest) $('status').textContent = e.message; }
+}
+
+// Channel pages: a channel's uploads and playlists. Only reachable when the service gave a channel id.
+async function openChannel(id, name) {
+  const mine = ++viewRequest;
+  minimise(true); mark(''); $('tools').hidden = true; $('settings-panel').hidden = true; scrollTo(0, 0);
+  show('', [], 'Loading channel…');
+  try {
+    const page = await api('/api/channel?id=' + encodeURIComponent(id));
+    if (mine !== viewRequest) return;
+    const rows = [];
+    if (page.playlists.length) rows.push(row('Playlists', page.playlists.length + ' on this channel', () => channelPlaylists(page, name)));
+    rows.push(...cards(page.videos));
+    show('Channel · ' + (page.name || name), rows, 'Nothing to show for this channel.');
+  } catch (e) { if (mine === viewRequest) $('status').textContent = e.message; }
+}
+function channelPlaylists(page, name) {
+  ++viewRequest; scrollTo(0, 0);
+  show('Playlists · ' + (page.name || name), page.playlists.map(p => row(p.title,
+    p.count === null ? 'Playlist' : p.count + ' videos', () => openPlaylist(p))), 'No playlists.');
+}
+async function openPlaylist(p) {
+  const mine = ++viewRequest; scrollTo(0, 0);
+  show('', [], 'Loading playlist…');
+  try {
+    const data = await api('/api/playlist?id=' + encodeURIComponent(p.id));
+    if (mine === viewRequest) show('Playlist · ' + p.title, cards(data.videos), 'This playlist is empty.');
   } catch (e) { if (mine === viewRequest) $('status').textContent = e.message; }
 }
 
@@ -210,7 +239,9 @@ async function open(item) {
     $('title').textContent = data.title; $('expand').textContent = data.title;
     $('channel').textContent = data.channel;
     // The service's answer wins; a figure it lacks falls back to the list entry, else stays blank.
-    const info = { views: data.views ?? item.views, uploadDate: data.uploadDate ?? item.uploadDate };
+    const info = { views: data.views ?? item.views, uploadDate: data.uploadDate ?? item.uploadDate,
+      channelId: data.channelId ?? item.channelId };
+    current.channelId = info.channelId;
     $('meta').textContent = metaLine(info, false); $('meta').hidden = !$('meta').textContent;
     $('about').textContent = data.description;
     const options = data.videos.map((v, i) => new Option(v.height + 'p', i));
@@ -369,7 +400,10 @@ $('save').onclick = () => {
   const s = store.get('saved', []), rest = s.filter(v => v.id !== current.id);
   store.set('saved', rest.length < s.length ? rest : [entry(current), ...s]); labels();
 };
-$('channel').onclick = () => { if (current) search(current.channel); };
+$('channel').onclick = () => {
+  if (!current) return;
+  if (current.channelId) openChannel(current.channelId, current.channel); else search(current.channel);
+};
 
 // Backups are plain JSON. Restoring accepts only well-formed entries.
 $('export').onclick = () => {
