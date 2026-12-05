@@ -37,6 +37,7 @@ import android.widget.TextView;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
@@ -141,6 +142,16 @@ public final class MainActivity extends Activity {
         }
     };
 
+    private static boolean isExpiredStreamResponse(PlaybackException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+                return code == 403 || code == 410;
+            }
+        }
+        return false;
+    }
+
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_ENDED && library.autoplay()) next();
@@ -154,19 +165,42 @@ public final class MainActivity extends Activity {
 
         // Online links expire; fetch fresh ones once and carry on from the same moment.
         @Override public void onPlayerError(PlaybackException error) {
-            if (current == null) return;
-            if (retried) { status("Playback failed. Try another quality."); return; }
+            if (current == null || player == null) return;
+
+            // Only expired/forbidden stream URLs justify fetching a fresh stream.
+            if (!isExpiredStreamResponse(error)) {
+                status("Playback failed. Try another quality.");
+                return;
+            }
+
+            if (retried) {
+                status("Stream link remains unavailable. Try another quality.");
+                return;
+            }
+
             retried = true;
             String id = current.track.id;
             long at = player.getCurrentPosition();
             int mine = playRequest;
+
             work.execute(() -> {
                 try {
                     app().engine().invalidate(id);
                     Resolved fresh = app().engine().resolve(id);
-                    main.post(() -> { if (mine == playRequest) { current = fresh; play(at); } });
+
+                    main.post(() -> {
+                        if (mine != playRequest || current == null || player == null
+                                || !id.equals(current.track.id)) return;
+                        current = fresh;
+                        play(at);
+                    });
                 } catch (ResolveException e) {
-                    main.post(() -> { if (mine == playRequest) status(message(e)); });
+                    main.post(() -> {
+                        if (mine == playRequest && current != null
+                                && id.equals(current.track.id)) {
+                            status(message(e));
+                        }
+                    });
                 }
             });
         }
