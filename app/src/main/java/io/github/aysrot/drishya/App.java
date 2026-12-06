@@ -17,20 +17,25 @@ public final class App extends Application {
     private DharaBackend dhara;
     private SrotEngine engine;
 
-    synchronized SrotEngine engine() {
-        if (engine == null) {
-            if (dhara == null) dhara = new DharaBackend();
-            List<Backend> backends = new ArrayList<>();
-            backends.add(dhara);
-            String token = new Library(this).backupToken();
-            if (!token.isEmpty()) backends.add(new SetuBackend("http://127.0.0.1:8765", token));
-            engine = new SrotEngine(backends);
+    private SrotEngine createEngine() {
+        if (dhara == null) dhara = new DharaBackend();
+        List<Backend> backends = new ArrayList<>();
+        backends.add(dhara);
+        String token = new Library(this).backupToken();
+        if (!token.isEmpty()) {
+            backends.add(new SetuBackend("http://127.0.0.1:8765", token));
         }
-        return engine;
+        return new SrotEngine(backends);
+    }
+
+    synchronized SrotEngine.Lease acquireEngine() {
+        if (engine == null) engine = createEngine();
+        return engine.acquireLease();
     }
 
     synchronized void rebuildEngine() {
-        if (engine != null) engine.close();
+        SrotEngine retired = engine;
         engine = null;
+        if (retired != null) retired.close();
     }
 }

@@ -39,6 +39,82 @@ public final class CoreTest {
     }
 
     public static void main(String[] args) throws Exception {
+        // Retiring an engine must not interrupt an operation protected by a lease.
+        java.util.concurrent.CountDownLatch backendStarted =
+                new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowBackend =
+                new java.util.concurrent.CountDownLatch(1);
+
+        Backend blockingBackend = new Backend() {
+            public String name() { return "leased"; }
+
+            public List<Track> search(String query, int limit) throws ResolveException {
+                backendStarted.countDown();
+                try {
+                    if (!allowBackend.await(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new ResolveException(Kind.NETWORK, "test backend timed out");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ResolveException(Kind.NETWORK, "test backend interrupted");
+                }
+                return Collections.singletonList(
+                        new Track("abcdefghijk", "leased", "", 1));
+            }
+
+            public Resolved resolve(String id) throws ResolveException {
+                throw new ResolveException(Kind.UNAVAILABLE, "unused in lease test");
+            }
+        };
+
+        SrotEngine leasedEngine = new SrotEngine(
+                Collections.singletonList(blockingBackend));
+        SrotEngine.Lease lease = leasedEngine.acquireLease();
+
+        java.util.concurrent.FutureTask<List<Track>> pending =
+                new java.util.concurrent.FutureTask<>(
+                        () -> lease.engine().search("lease test", 1));
+        Thread operation = new Thread(pending, "lease-regression-test");
+
+        try {
+            operation.start();
+
+            check(backendStarted.await(2, java.util.concurrent.TimeUnit.SECONDS),
+                    "backend operation started");
+
+            leasedEngine.close();
+            allowBackend.countDown();
+
+            check(pending.get(3, java.util.concurrent.TimeUnit.SECONDS).size() == 1,
+                    "in-flight operation survives engine retirement");
+        } finally {
+            leasedEngine.close();
+            allowBackend.countDown();
+            lease.close();
+
+            if (operation.isAlive()) {
+                operation.interrupt();
+                operation.join(1_000);
+            }
+        }
+
+        lease.close();
+        boolean closedLeaseRejected = false;
+        try {
+            lease.engine();
+        } catch (IllegalStateException expected) {
+            closedLeaseRejected = true;
+        }
+        check(closedLeaseRejected, "closed lease rejects engine access");
+
+        boolean retiredRejected = false;
+        try {
+            leasedEngine.acquireLease();
+        } catch (IllegalStateException expected) {
+            retiredRejected = true;
+        }
+        check(retiredRejected, "retired engine rejects new leases");
+
         AtomicLong now = new AtomicLong(1_800_000_000_000L);
         String id = "abcdefghijk";
 

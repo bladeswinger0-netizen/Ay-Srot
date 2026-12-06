@@ -229,5 +229,60 @@ public final class SrotEngine implements AutoCloseable {
         });
     }
 
-    @Override public void close() { pool.shutdownNow(); }
+    /**
+     * Retire this engine without interrupting operations protected by active leases.
+     */
+    private final Object lifecycleLock = new Object();
+    private int activeLeases;
+    private boolean closeRequested;
+    private boolean poolClosed;
+
+    public static final class Lease implements AutoCloseable {
+        private final SrotEngine owner;
+        private boolean released;
+
+        private Lease(SrotEngine owner) {
+            this.owner = owner;
+        }
+
+        public SrotEngine engine() {
+            synchronized (owner.lifecycleLock) {
+                if (released) throw new IllegalStateException("Engine lease is closed");
+                return owner;
+            }
+        }
+
+        @Override public void close() {
+            synchronized (owner.lifecycleLock) {
+                if (released) return;
+                released = true;
+                owner.activeLeases--;
+                owner.shutdownIfRetired();
+            }
+        }
+    }
+
+    public Lease acquireLease() {
+        synchronized (lifecycleLock) {
+            if (closeRequested) {
+                throw new IllegalStateException("Engine has been retired");
+            }
+            activeLeases++;
+            return new Lease(this);
+        }
+    }
+
+    private void shutdownIfRetired() {
+        if (closeRequested && activeLeases == 0 && !poolClosed) {
+            poolClosed = true;
+            pool.shutdownNow();
+        }
+    }
+
+    @Override public void close() {
+        synchronized (lifecycleLock) {
+            closeRequested = true;
+            shutdownIfRetired();
+        }
+    }
 }

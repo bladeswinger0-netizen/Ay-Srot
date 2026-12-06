@@ -59,6 +59,7 @@ import io.github.aysrot.core.Caption;
 import io.github.aysrot.core.PlaylistRef;
 import io.github.aysrot.core.ResolveException;
 import io.github.aysrot.core.Resolved;
+import io.github.aysrot.core.SrotEngine;
 import io.github.aysrot.core.Track;
 import io.github.aysrot.core.VideoSource;
 
@@ -187,30 +188,34 @@ public final class MainActivity extends Activity {
 
             try {
                 work.execute(() -> {
-                    try {
-                        app().engine().invalidate(id);
-                        Resolved fresh = app().engine().resolve(id);
+                    try (SrotEngine.Lease lease = app().acquireEngine()) {
+                        SrotEngine engine = lease.engine();
 
-                        main.post(() -> {
-                            if (mine != playRequest || current == null || player == null
-                                    || !id.equals(current.track.id)) return;
-                            current = fresh;
-                            play(at);
-                        });
-                    } catch (ResolveException e) {
-                        main.post(() -> {
-                            if (mine == playRequest && current != null
-                                    && id.equals(current.track.id)) {
-                                status(message(e));
-                            }
-                        });
-                    } catch (RuntimeException e) {
-                        main.post(() -> {
-                            if (mine == playRequest && current != null
-                                    && id.equals(current.track.id)) {
-                                status("Could not refresh the stream. Try another quality.");
-                            }
-                        });
+                        try {
+                            engine.invalidate(id);
+                            Resolved fresh = engine.resolve(id);
+
+                            main.post(() -> {
+                                if (mine != playRequest || current == null || player == null
+                                        || !id.equals(current.track.id)) return;
+                                current = fresh;
+                                play(at);
+                            });
+                        } catch (ResolveException e) {
+                            main.post(() -> {
+                                if (mine == playRequest && current != null
+                                        && id.equals(current.track.id)) {
+                                    status(message(e));
+                                }
+                            });
+                        } catch (RuntimeException e) {
+                            main.post(() -> {
+                                if (mine == playRequest && current != null
+                                        && id.equals(current.track.id)) {
+                                    status("Could not refresh the stream. Try another quality.");
+                                }
+                            });
+                        }
                     }
                 });
             } catch (RejectedExecutionException e) {
@@ -276,25 +281,30 @@ public final class MainActivity extends Activity {
         int mine = ++playRequest;
         try {
             work.execute(() -> {
-                try {
-                    Resolved found = app().engine().resolve(id);
-                    main.post(() -> {
-                        if (destroyed || mine != playRequest || player == null) return;
-                        MediaItem active = player.getCurrentMediaItem();
-                        if (active == null || !id.equals(active.mediaId)) return;
+                try (SrotEngine.Lease lease = app().acquireEngine()) {
+                    SrotEngine engine = lease.engine();
 
-                        current = found;
-                        nowTitle.setText(found.track.title);
-                        showMeta(found.track, snapshot);
-                        labels();
-                    });
-                } catch (ResolveException | RuntimeException e) {
-                    main.post(() -> {
-                        if (destroyed || mine != playRequest || player == null) return;
-                        MediaItem active = player.getCurrentMediaItem();
-                        if (active != null && id.equals(active.mediaId))
-                            status("Could not refresh video details. Playback can continue.");
-                    });
+                    try {
+                        Resolved found = engine.resolve(id);
+                        main.post(() -> {
+                            if (destroyed || mine != playRequest || player == null) return;
+                            MediaItem active = player.getCurrentMediaItem();
+                            if (active == null || !id.equals(active.mediaId)) return;
+
+                            current = found;
+                            nowTitle.setText(found.track.title);
+                            showMeta(found.track, snapshot);
+                            labels();
+                        });
+                    } catch (ResolveException | RuntimeException e) {
+                        main.post(() -> {
+                            if (destroyed || mine != playRequest || player == null) return;
+                            MediaItem active = player.getCurrentMediaItem();
+                            if (active != null && id.equals(active.mediaId))
+                                status("Could not refresh video details. Playback can continue.");
+                        });
+                    }
+
                 }
             });
         } catch (RejectedExecutionException e) {
@@ -744,30 +754,35 @@ public final class MainActivity extends Activity {
         int mine = ++listRequest;
         show("", new ArrayList<>(), "Loading channel…");
         work.execute(() -> {
-            List<Track> videos = new ArrayList<>();
-            List<PlaylistRef> lists = new ArrayList<>();
-            ResolveException failure = null;
-            try { videos = app().engine().channelVideos(channelId, 40); } catch (ResolveException e) { failure = e; }
-            try { lists = app().engine().channelPlaylists(channelId, 40); } catch (ResolveException e) { if (failure == null) failure = e; }
-            List<Track> v = videos;
-            List<PlaylistRef> l = lists;
-            ResolveException f = failure;
-            main.post(() -> {
-                if (mine != listRequest) return;
-                if (v.isEmpty() && l.isEmpty() && f != null) {
-                    show("", new ArrayList<>(), "");
-                    status(f.kind == ResolveException.Kind.BROKEN
-                            ? "Couldn't load this channel right now. Check your connection and try again."
-                            : message(f));
-                    return;
-                }
-                List<Row> out = new ArrayList<>();
-                if (!l.isEmpty()) out.add(new Row("☰  Playlists", l.size() + " on this channel", null,
-                        () -> showChannelPlaylists(channelId, name, l), null));
-                if (!v.isEmpty()) out.add(new Row("▶  Play all uploads", v.size() + " videos", null, () -> playAll(v), null));
-                out.addAll(cards(v));
-                show("CHANNEL · " + (name.isEmpty() ? "" : name.toUpperCase(Locale.ROOT)), out, "Nothing to show for this channel.");
-            });
+            try (SrotEngine.Lease lease = app().acquireEngine()) {
+                SrotEngine engine = lease.engine();
+
+                List<Track> videos = new ArrayList<>();
+                List<PlaylistRef> lists = new ArrayList<>();
+                ResolveException failure = null;
+                try { videos = engine.channelVideos(channelId, 40); } catch (ResolveException e) { failure = e; }
+                try { lists = engine.channelPlaylists(channelId, 40); } catch (ResolveException e) { if (failure == null) failure = e; }
+                List<Track> v = videos;
+                List<PlaylistRef> l = lists;
+                ResolveException f = failure;
+                main.post(() -> {
+                    if (mine != listRequest) return;
+                    if (v.isEmpty() && l.isEmpty() && f != null) {
+                        show("", new ArrayList<>(), "");
+                        status(f.kind == ResolveException.Kind.BROKEN
+                                ? "Couldn't load this channel right now. Check your connection and try again."
+                                : message(f));
+                        return;
+                    }
+                    List<Row> out = new ArrayList<>();
+                    if (!l.isEmpty()) out.add(new Row("☰  Playlists", l.size() + " on this channel", null,
+                            () -> showChannelPlaylists(channelId, name, l), null));
+                    if (!v.isEmpty()) out.add(new Row("▶  Play all uploads", v.size() + " videos", null, () -> playAll(v), null));
+                    out.addAll(cards(v));
+                    show("CHANNEL · " + (name.isEmpty() ? "" : name.toUpperCase(Locale.ROOT)), out, "Nothing to show for this channel.");
+                });
+
+            }
         });
     }
 
@@ -784,17 +799,22 @@ public final class MainActivity extends Activity {
         int mine = ++listRequest;
         show("", new ArrayList<>(), "Loading playlist…");
         work.execute(() -> {
-            try {
-                List<Track> videos = app().engine().playlistVideos(p.id, 50);
-                main.post(() -> {
-                    if (mine != listRequest) return;
-                    List<Row> out = new ArrayList<>();
-                    if (!videos.isEmpty()) out.add(new Row("▶  Play all", videos.size() + " videos", null, () -> playAll(videos), null));
-                    out.addAll(cards(videos));
-                    show("PLAYLIST · " + p.title.toUpperCase(Locale.ROOT), out, "This playlist is empty.");
-                });
-            } catch (ResolveException e) {
-                main.post(() -> { if (mine == listRequest) status(message(e)); });
+            try (SrotEngine.Lease lease = app().acquireEngine()) {
+                SrotEngine engine = lease.engine();
+
+                try {
+                    List<Track> videos = engine.playlistVideos(p.id, 50);
+                    main.post(() -> {
+                        if (mine != listRequest) return;
+                        List<Row> out = new ArrayList<>();
+                        if (!videos.isEmpty()) out.add(new Row("▶  Play all", videos.size() + " videos", null, () -> playAll(videos), null));
+                        out.addAll(cards(videos));
+                        show("PLAYLIST · " + p.title.toUpperCase(Locale.ROOT), out, "This playlist is empty.");
+                    });
+                } catch (ResolveException e) {
+                    main.post(() -> { if (mine == listRequest) status(message(e)); });
+                }
+
             }
         });
     }
@@ -807,13 +827,18 @@ public final class MainActivity extends Activity {
         query.clearFocus();
         show("", new ArrayList<>(), "Searching…");
         work.execute(() -> {
-            try {
-                List<Track> found = app().engine().search(q, 24);
-                main.post(() -> { if (mine == listRequest) {
-                    show(title, cards(found), found.isEmpty() ? empty : "");
-                }});
-            } catch (ResolveException e) {
-                main.post(() -> { if (mine == listRequest) status(message(e)); });
+            try (SrotEngine.Lease lease = app().acquireEngine()) {
+                SrotEngine engine = lease.engine();
+
+                try {
+                    List<Track> found = engine.search(q, 24);
+                    main.post(() -> { if (mine == listRequest) {
+                        show(title, cards(found), found.isEmpty() ? empty : "");
+                    }});
+                } catch (ResolveException e) {
+                    main.post(() -> { if (mine == listRequest) status(message(e)); });
+                }
+
             }
         });
     }
@@ -834,50 +859,55 @@ public final class MainActivity extends Activity {
         showMeta(t, null);
         show("", new ArrayList<>(), "Loading…");
         work.execute(() -> {
-            try {
-                Resolved found = app().engine().resolve(t.id);
-                main.post(() -> {
-                    if (mine != playRequest) return;
-                    current = found;
-                    nowTitle.setText(found.track.title);
-                    showMeta(found.track, t);
-                    library.watched(found.track);
-                    labels();
-                    play(library.position(found.track.id));
-                    if (browsing == listRequest) status("");
-                });
+            try (SrotEngine.Lease lease = app().acquireEngine()) {
+                SrotEngine engine = lease.engine();
 
-                List<Track> more = Collections.emptyList();
                 try {
-                    String relatedQuery = (found.track.title + " " + found.track.artist).trim();
-                    more = app().engine().search(relatedQuery, 20);
-                    if (more.isEmpty() && !found.track.artist.isEmpty()) {
-                        more = app().engine().search(found.track.title, 20);
+                    Resolved found = engine.resolve(t.id);
+                    main.post(() -> {
+                        if (mine != playRequest) return;
+                        current = found;
+                        nowTitle.setText(found.track.title);
+                        showMeta(found.track, t);
+                        library.watched(found.track);
+                        labels();
+                        play(library.position(found.track.id));
+                        if (browsing == listRequest) status("");
+                    });
+
+                    List<Track> more = Collections.emptyList();
+                    try {
+                        String relatedQuery = (found.track.title + " " + found.track.artist).trim();
+                        more = engine.search(relatedQuery, 20);
+                        if (more.isEmpty() && !found.track.artist.isEmpty()) {
+                            more = engine.search(found.track.title, 20);
+                        }
+                    } catch (ResolveException ignored) {
+                        // A recommendation failure must never interrupt successful playback.
                     }
-                } catch (ResolveException ignored) {
-                    // A recommendation failure must never interrupt successful playback.
+
+                    List<Track> others = new ArrayList<>();
+                    List<String> seen = new ArrayList<>();
+                    for (Track candidate : more) {
+                        if (candidate.id == null || candidate.id.isEmpty()
+                                || candidate.id.equals(found.track.id) || seen.contains(candidate.id)) continue;
+                        seen.add(candidate.id);
+                        others.add(candidate);
+                    }
+
+                    List<Track> recommendations = others;
+                    main.post(() -> {
+                        if (mine != playRequest || browsing != listRequest) return;
+                        related = recommendations;
+                        show("MORE LIKE THIS", cards(recommendations),
+                                recommendations.isEmpty() ? "No related videos found." : "");
+                    });
+                } catch (ResolveException e) {
+                    main.post(() -> {
+                        if (mine == playRequest) status(message(e));
+                    });
                 }
 
-                List<Track> others = new ArrayList<>();
-                List<String> seen = new ArrayList<>();
-                for (Track candidate : more) {
-                    if (candidate.id == null || candidate.id.isEmpty()
-                            || candidate.id.equals(found.track.id) || seen.contains(candidate.id)) continue;
-                    seen.add(candidate.id);
-                    others.add(candidate);
-                }
-
-                List<Track> recommendations = others;
-                main.post(() -> {
-                    if (mine != playRequest || browsing != listRequest) return;
-                    related = recommendations;
-                    show("MORE LIKE THIS", cards(recommendations),
-                            recommendations.isEmpty() ? "No related videos found." : "");
-                });
-            } catch (ResolveException e) {
-                main.post(() -> {
-                    if (mine == playRequest) status(message(e));
-                });
             }
         });
     }
@@ -1104,9 +1134,11 @@ public final class MainActivity extends Activity {
         content.addView(legal);
         new AlertDialog.Builder(this).setTitle("Settings").setView(content)
                 .setPositiveButton("Save", (d, w) -> {
-                    library.backupToken(token.getText().toString());
+                    String oldToken = library.backupToken();
+                    String newToken = token.getText().toString();
+                    library.backupToken(newToken);
                     library.autoplay(autoplay.isChecked());
-                    app().rebuildEngine();
+                    if (!oldToken.equals(newToken)) app().rebuildEngine();
                     labels();
                 })
                 .setNeutralButton("Clear history", (d, w) -> { library.clearHistory(); explore(); })
