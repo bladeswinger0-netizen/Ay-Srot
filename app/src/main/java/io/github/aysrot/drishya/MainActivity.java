@@ -52,6 +52,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import io.github.aysrot.core.AudioSource;
 import io.github.aysrot.core.Caption;
@@ -183,26 +184,40 @@ public final class MainActivity extends Activity {
             long at = player.getCurrentPosition();
             int mine = playRequest;
 
-            work.execute(() -> {
-                try {
-                    app().engine().invalidate(id);
-                    Resolved fresh = app().engine().resolve(id);
+            try {
+                work.execute(() -> {
+                    try {
+                        app().engine().invalidate(id);
+                        Resolved fresh = app().engine().resolve(id);
 
-                    main.post(() -> {
-                        if (mine != playRequest || current == null || player == null
-                                || !id.equals(current.track.id)) return;
-                        current = fresh;
-                        play(at);
-                    });
-                } catch (ResolveException e) {
-                    main.post(() -> {
-                        if (mine == playRequest && current != null
-                                && id.equals(current.track.id)) {
-                            status(message(e));
-                        }
-                    });
+                        main.post(() -> {
+                            if (mine != playRequest || current == null || player == null
+                                    || !id.equals(current.track.id)) return;
+                            current = fresh;
+                            play(at);
+                        });
+                    } catch (ResolveException e) {
+                        main.post(() -> {
+                            if (mine == playRequest && current != null
+                                    && id.equals(current.track.id)) {
+                                status(message(e));
+                            }
+                        });
+                    } catch (RuntimeException e) {
+                        main.post(() -> {
+                            if (mine == playRequest && current != null
+                                    && id.equals(current.track.id)) {
+                                status("Could not refresh the stream. Try another quality.");
+                            }
+                        });
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                if (mine == playRequest && current != null
+                        && id.equals(current.track.id)) {
+                    status("Playback recovery is busy. Try another quality.");
                 }
-            });
+            }
         }
     };
 

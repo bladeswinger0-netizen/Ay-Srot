@@ -22,6 +22,9 @@ import java.util.Map;
 
 /** Plays one stream, or joins a silent video stream with its audio stream. */
 final class StreamFactory implements MediaSource.Factory {
+    private DrmSessionManagerProvider drmSessionManagerProvider;
+    private LoadErrorHandlingPolicy loadErrorHandlingPolicy;
+
     static final String AUDIO = "audio";
     static final String HEADERS = "headers";
     /** The one caption to show, if any. Sent in extras because the session strips subtitle settings. */
@@ -47,6 +50,12 @@ final class StreamFactory implements MediaSource.Factory {
             }
         }
         ProgressiveMediaSource.Factory progressive = new ProgressiveMediaSource.Factory(http);
+        if (drmSessionManagerProvider != null) {
+            progressive.setDrmSessionManagerProvider(drmSessionManagerProvider);
+        }
+        if (loadErrorHandlingPolicy != null) {
+            progressive.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);
+        }
         MediaSource main;
         if (captionUrl == null) {
             main = progressive.createMediaSource(item);
@@ -58,16 +67,33 @@ final class StreamFactory implements MediaSource.Factory {
                     .setLabel(captionName.isEmpty() ? null : captionName)
                     .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                     .build();
-            main = new DefaultMediaSourceFactory(http).createMediaSource(
+            DefaultMediaSourceFactory subtitleFactory = new DefaultMediaSourceFactory(http);
+            if (drmSessionManagerProvider != null) {
+                subtitleFactory.setDrmSessionManagerProvider(drmSessionManagerProvider);
+            }
+            if (loadErrorHandlingPolicy != null) {
+                subtitleFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);
+            }
+            main = subtitleFactory.createMediaSource(
                     item.buildUpon().setSubtitleConfigurations(Collections.singletonList(caption)).build());
         }
         if (audio == null) return main;
         return new MergingMediaSource(main, progressive.createMediaSource(MediaItem.fromUri(Uri.parse(audio))));
     }
 
-    @Override public MediaSource.Factory setDrmSessionManagerProvider(DrmSessionManagerProvider p) { return this; }
+    @Override
+    public MediaSource.Factory setDrmSessionManagerProvider(DrmSessionManagerProvider p) {
+        if (p == null) throw new NullPointerException("drmSessionManagerProvider");
+        drmSessionManagerProvider = p;
+        return this;
+    }
 
-    @Override public MediaSource.Factory setLoadErrorHandlingPolicy(LoadErrorHandlingPolicy p) { return this; }
+    @Override
+    public MediaSource.Factory setLoadErrorHandlingPolicy(LoadErrorHandlingPolicy p) {
+        if (p == null) throw new NullPointerException("loadErrorHandlingPolicy");
+        loadErrorHandlingPolicy = p;
+        return this;
+    }
 
     @Override public int[] getSupportedTypes() { return new int[]{C.CONTENT_TYPE_OTHER}; }
 }
