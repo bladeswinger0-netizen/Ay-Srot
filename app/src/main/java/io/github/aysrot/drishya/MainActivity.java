@@ -84,6 +84,7 @@ public final class MainActivity extends Activity {
     // Captions: index into current.captions, -1 = off. Sleep timer: pauses playback when it fires.
     private int captionIndex = -1;
     private long sleepEndsAt;
+    private boolean destroyed;
     private final Runnable sleepStop = () -> {
         sleepEndsAt = 0;
         if (player != null) player.pause();
@@ -235,17 +236,70 @@ public final class MainActivity extends Activity {
         controllerFuture = new MediaController.Builder(this,
                 new SessionToken(this, new ComponentName(this, PlaybackService.class))).buildAsync();
         controllerFuture.addListener(() -> {
-            if (controllerFuture.isCancelled()) return;
+            if (destroyed || controllerFuture.isCancelled()) return;
             try {
                 player = controllerFuture.get();
             } catch (Exception e) {
-                status("The player could not start.");
+                if (!destroyed) status("The player could not start.");
                 return;
             }
+            if (destroyed) return;
             player.addListener(listener);
             playerView.setPlayer(player);
-            if (current != null) play(library.position(current.track.id));
+            loop = player.getRepeatMode() == Player.REPEAT_MODE_ONE;
+            if (playRequest == 0) {
+                restoreSessionTrack();
+            } else if (current != null) {
+                play(library.position(current.track.id));
+            }
         }, main::post);
+    }
+
+    /** Restore Activity metadata around the existing MediaSession item; never restart playback. */
+    private void restoreSessionTrack() {
+        if (player == null) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || item.mediaId == null || item.mediaId.isEmpty()) return;
+
+        String id = item.mediaId;
+        MediaMetadata metadata = item.mediaMetadata;
+        String title = metadata.title == null ? "" : metadata.title.toString();
+        String artist = metadata.artist == null ? "" : metadata.artist.toString();
+        long durationMs = player.getDuration();
+        Track snapshot = new Track(id, title, artist,
+                durationMs > 0 ? durationMs / 1000L : 0L);
+
+        watch.setVisibility(View.VISIBLE);
+        nowTitle.setText(snapshot.title);
+        showMeta(snapshot, null);
+
+        int mine = ++playRequest;
+        try {
+            work.execute(() -> {
+                try {
+                    Resolved found = app().engine().resolve(id);
+                    main.post(() -> {
+                        if (destroyed || mine != playRequest || player == null) return;
+                        MediaItem active = player.getCurrentMediaItem();
+                        if (active == null || !id.equals(active.mediaId)) return;
+
+                        current = found;
+                        nowTitle.setText(found.track.title);
+                        showMeta(found.track, snapshot);
+                        labels();
+                    });
+                } catch (ResolveException | RuntimeException e) {
+                    main.post(() -> {
+                        if (destroyed || mine != playRequest || player == null) return;
+                        MediaItem active = player.getCurrentMediaItem();
+                        if (active != null && id.equals(active.mediaId))
+                            status("Could not refresh video details. Playback can continue.");
+                    });
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            status("Video details are temporarily unavailable.");
+        }
     }
 
     @Override
@@ -260,17 +314,19 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         boolean leaving = isFinishing();
+        destroyed = true;
+        ++playRequest;
+        ++listRequest;
         if (player != null) {
             player.removeListener(listener);
-            // Leaving for good: stop and clear whatever is loaded, playing or not. A system-initiated
-            // destroy (not finishing) keeps playing, as background playback intends.
+            // Only an actual user exit stops and clears the shared MediaSession player.
+            // Activity recreation preserves both playing and paused playback.
             if (leaving) { remember(); player.stop(); player.clearMediaItems(); }
-            else if (!player.getPlayWhenReady()) player.stop();
         }
         MediaController.releaseFuture(controllerFuture);
-        // Once unbound, the service ends and releases its player and session.
         if (leaving) stopService(new Intent(this, PlaybackService.class));
-        main.removeCallbacks(sleepStop);
+        // Clear queued UI callbacks; request tokens reject results posted later by workers.
+        main.removeCallbacksAndMessages(null);
         work.shutdownNow();
         thumbs.close();
         super.onDestroy();
@@ -914,9 +970,10 @@ public final class MainActivity extends Activity {
     }
 
     private void remember() {
-        if (current == null || player == null || player.getDuration() <= 0) return;
-        if (!current.track.id.equals(player.getCurrentMediaItem() == null ? null : player.getCurrentMediaItem().mediaId)) return;
-        library.position(current.track.id, player.getCurrentPosition(), player.getDuration());
+        if (player == null || player.getDuration() <= 0) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || item.mediaId == null || item.mediaId.isEmpty()) return;
+        library.position(item.mediaId, player.getCurrentPosition(), player.getDuration());
     }
 
     private void labels() {
