@@ -42,10 +42,29 @@ public final class PlaybackService extends MediaSessionService {
                     MediaSession s, MediaSession.ControllerInfo controller, List<MediaItem> items) {
                 List<MediaItem> out = new ArrayList<>();
                 // Only this app may choose what is played.
-                if (controller.getPackageName().equals(getPackageName())) {
-                    for (MediaItem item : items) {
-                        out.add(item.buildUpon().setUri(item.requestMetadata.mediaUri).build());
+                if (!getPackageName().equals(controller.getPackageName())) {
+                    return Futures.immediateFuture(out);
+                }
+                if (items == null) {
+                    return Futures.immediateFailedFuture(
+                            new IllegalArgumentException("Media items are missing"));
+                }
+                for (MediaItem item : items) {
+                    if (item == null || item.requestMetadata == null
+                            || item.requestMetadata.mediaUri == null) {
+                        return Futures.immediateFailedFuture(
+                                new IllegalArgumentException("Media item has no request URI"));
                     }
+                    android.net.Uri mediaUri = item.requestMetadata.mediaUri;
+                    String scheme = mediaUri.getScheme();
+                    String host = mediaUri.getHost();
+                    if ((!"https".equalsIgnoreCase(scheme)
+                            && !"http".equalsIgnoreCase(scheme))
+                            || host == null || host.isEmpty()) {
+                        return Futures.immediateFailedFuture(
+                                new IllegalArgumentException("Unsupported media URI scheme"));
+                    }
+                    out.add(item.buildUpon().setUri(mediaUri).build());
                 }
                 return Futures.immediateFuture(out);
             }
