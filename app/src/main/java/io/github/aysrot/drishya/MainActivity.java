@@ -313,18 +313,14 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        boolean leaving = isFinishing();
         destroyed = true;
         ++playRequest;
         ++listRequest;
         if (player != null) {
             player.removeListener(listener);
-            // Only an actual user exit stops and clears the shared MediaSession player.
-            // Activity recreation preserves both playing and paused playback.
-            if (leaving) { remember(); player.stop(); player.clearMediaItems(); }
         }
+        // Activity destruction must not stop the shared background playback session.
         MediaController.releaseFuture(controllerFuture);
-        if (leaving) stopService(new Intent(this, PlaybackService.class));
         // Clear queued UI callbacks; request tokens reject results posted later by workers.
         main.removeCallbacksAndMessages(null);
         work.shutdownNow();

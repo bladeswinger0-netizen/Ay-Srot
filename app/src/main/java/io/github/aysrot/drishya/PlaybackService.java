@@ -77,25 +77,37 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     @Override
+    @androidx.media3.common.util.UnstableApi
     public void onTaskRemoved(Intent rootIntent) {
-        // Swiping the app away ends playback whether or not it was playing: stop, clear, end the
-        // service. onDestroy then releases the player and the session.
-        if (session != null) {
+        if (session != null && isPlaybackOngoing()) {
             Player player = session.getPlayer();
-            player.pause();
-            player.stop();
-            player.clearMediaItems();
+            int state = player.getPlaybackState();
+
+            // Preserve active playback, including a stream that is buffering.
+            if (player.getPlayWhenReady()
+                    && state != Player.STATE_IDLE
+                    && state != Player.STATE_ENDED) {
+                return;
+            }
         }
+
+        // No active playback: release the session so external controllers disconnect.
+        releaseSession();
         stopSelf();
+    }
+
+    private void releaseSession() {
+        if (session == null) return;
+
+        Player player = session.getPlayer();
+        session.release();
+        player.release();
+        session = null;
     }
 
     @Override
     public void onDestroy() {
-        if (session != null) {
-            session.getPlayer().release();
-            session.release();
-            session = null;
-        }
+        releaseSession();
         super.onDestroy();
     }
 }
