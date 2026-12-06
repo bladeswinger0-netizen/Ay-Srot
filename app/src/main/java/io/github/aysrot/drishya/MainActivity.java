@@ -225,6 +225,11 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         library = new Library(this);
+        queue.addAll(library.queueTracks());
+        if (queue.size() > 200) {
+            while (queue.size() > 200) queue.remove(queue.size() - 1);
+            library.queueTracks(queue);
+        }
         buildScreen();
         explore();
         controllerFuture = new MediaController.Builder(this,
@@ -552,22 +557,27 @@ public final class MainActivity extends Activity {
         show("FOLLOWING · HOLD TO REMOVE", out, "Follow a channel from its video.");
     }
 
+    private void saveQueue() {
+        while (queue.size() > 200) queue.remove(queue.size() - 1);
+        library.queueTracks(queue);
+    }
+
     private void showQueue() {
         ++listRequest;
         List<Row> out = new ArrayList<>();
         if (!queue.isEmpty()) {
-            out.add(new Row("⇄  Shuffle queue", queue.size() + " videos", null, () -> { Collections.shuffle(queue); showQueue(); }, null));
+            out.add(new Row("⇄  Shuffle queue", queue.size() + " videos", null, () -> { Collections.shuffle(queue); saveQueue(); showQueue(); }, null));
             out.add(new Row("＋  Save queue as playlist", "Keep it in your library", null,
                     () -> askName("Save queue as playlist", name -> {
                         library.savePlaylist(name, new ArrayList<>(queue));
                         toast("Saved playlist “" + name + "”");
                     }), null));
-            out.add(new Row("✕  Clear queue", "Remove every video from Up next", null, () -> { queue.clear(); showQueue(); }, null));
+            out.add(new Row("✕  Clear queue", "Remove every video from Up next", null, () -> { queue.clear(); saveQueue(); showQueue(); }, null));
         }
         for (int i = 0; i < queue.size(); i++) {
             Track t = queue.get(i);
             out.add(new Row(t.title, Meta.join(t.artist, Meta.stats(t)), t.id,
-                    () -> { queue.remove(t); open(t); showQueue(); }, () -> queueItemMenu(t)));
+                    () -> { queue.remove(t); saveQueue(); open(t); showQueue(); }, () -> queueItemMenu(t)));
         }
         show("UP NEXT · HOLD FOR OPTIONS", out, "Hold any video and choose Add to queue.");
     }
@@ -581,6 +591,7 @@ public final class MainActivity extends Activity {
             else if (which == 1 && at > 0) Collections.swap(queue, at, at - 1);
             else if (which == 2 && at < queue.size() - 1) Collections.swap(queue, at, at + 1);
             else if (which == 3) queue.remove(t);
+            saveQueue();
             showQueue();
         }).show();
     }
@@ -594,6 +605,7 @@ public final class MainActivity extends Activity {
             else if (which == 1) { queue.add(t); toast("Added to queue"); }
             else if (which == 2) addToPlaylist(t);
             else openChannelOf(t);
+            if (which == 0 || which == 1) saveQueue();
         }).show();
     }
 
@@ -665,6 +677,7 @@ public final class MainActivity extends Activity {
         if (tracks.isEmpty()) return;
         queue.clear();
         queue.addAll(tracks.subList(1, tracks.size()));
+        saveQueue();
         open(tracks.get(0));
     }
 
@@ -862,6 +875,7 @@ public final class MainActivity extends Activity {
 
     private void next() {
         Track pick = queue.isEmpty() ? null : queue.remove(0);
+        saveQueue();
         if (pick == null) {
             for (Track t : related) if (!played.contains(t.id)) { pick = t; break; }
         }

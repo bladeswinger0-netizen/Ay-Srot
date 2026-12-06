@@ -128,6 +128,15 @@ final class Library {
 
     void clearHistory() { prefs.edit().remove("history").remove("positions").apply(); }
 
+    // The playback queue is stored with the same bounded Track format as other library lists.
+    List<Track> queueTracks() {
+        return tracks("queue");
+    }
+
+    void queueTracks(List<Track> tracks) {
+        write("queue", tracks);
+    }
+
     long position(String id) {
         try {
             return new JSONObject(prefs.getString("positions", "{}")).optLong(id);
