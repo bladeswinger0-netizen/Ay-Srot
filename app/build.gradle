@@ -24,7 +24,10 @@ android {
             merges += ['META-INF/LICENSE*', 'META-INF/NOTICE*']
         }
     }
-    lint { abortOnError false }
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+    }
 }
 
 dependencies {

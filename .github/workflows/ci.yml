@@ -1,36 +1,74 @@
 name: CI
+
 on:
   push:
   pull_request:
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
       - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: '21' }
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - uses: actions/setup-python@v6
-        with: { python-version: '3.13' }
+        with:
+          python-version: '3.13'
+
       - name: Offline tests
         run: bash test.sh
-      - name: Real yt-dlp installs and the bridge imports
+
+      - name: Install yt-dlp and verify the bridge imports
         run: |
           pip install -r setu/requirements.txt
           PYTHONPATH=setu python -c "import srot_setu.server"
+
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+
       - uses: actions/setup-java@v5
-        with: { distribution: temurin, java-version: '21' }
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '9.6.0' }
-      - name: Compile the libraries and build the Android APK
-        run: gradle :core:jar :dhara:jar :app:assembleDebug --no-daemon
-      - uses: actions/upload-artifact@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Build libraries, debug APK, unsigned release APK, and release lint
+        run: |
+          gradle :core:jar :dhara:jar :app:assembleDebug :app:assembleRelease :app:lintRelease --no-daemon
+
+      - name: Upload debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: ay-srot-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+
+      - name: Upload unsigned release APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ay-srot-release-unsigned
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn
+
+      - name: Upload release lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ay-srot-release-lint
+          path: app/build/reports/lint-results-release.*
+          if-no-files-found: warn

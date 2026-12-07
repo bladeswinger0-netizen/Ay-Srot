@@ -20,9 +20,13 @@ quality and speed, background playback with media controls, queue, autoplay, res
 history, full screen and pop out. Android 8.0+.
 No Termux is needed. To add the backup, run Setu and paste its token in Settings.
 
-Build: `gradle :app:assembleDebug` (JDK 17, Gradle 9.6, Android SDK), or take the `ay-srot-apk`
-artifact from the CI run. Debug builds from different CI runs are signed with different keys, so
-installing a newer one means uninstalling the old one, which erases the app's saved library.
+Build locally: `gradle :core:jar :dhara:jar :app:assembleDebug :app:assembleRelease :app:lintRelease --no-daemon` (JDK 21, Gradle 9.6, Android SDK). CI publishes three artifacts:
+
+- `ay-srot-apk`: debug APK for device testing.
+- `ay-srot-release-unsigned`: unsigned release APK for release-build validation; it must be privately signed before installation or distribution.
+- `ay-srot-release-lint`: release lint report.
+
+CI uses Gradle 9.6.0 and JDK 21. No signing keys or credentials are stored in this repository. Debug APKs from separate CI runs use different signing keys, so installing a newer debug build may require uninstalling the previous one and will erase its saved library.
 
 ## Copyright, attribution and licences
 
@@ -84,7 +88,7 @@ The Java client needs the same token. Setu listens on 127.0.0.1 only and has no 
 - `minSdk` below 33: enable core library desugaring with `desugar_jdk_libs_nio`.
 - With R8: `-keep class org.mozilla.javascript.** { *; }`,
   `-keep class org.mozilla.classfile.ClassFileWriter`, `-dontwarn org.mozilla.javascript.tools.**`
-- Android blocks plain HTTP by default; allow it for 127.0.0.1 if you use Setu.
+- Cleartext HTTP is permitted only for 127.0.0.1 by the app network security configuration, for optional local Setu access. Other cleartext destinations remain blocked.
 
 ## Test
 `bash test.sh` runs offline tests with a stand-in for yt-dlp.
