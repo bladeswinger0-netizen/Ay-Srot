@@ -44,6 +44,9 @@ public final class DharaBackend implements Backend {
     private static final java.util.regex.Pattern PLAYLIST_ID =
             java.util.regex.Pattern.compile("(?:[?&]list=|/playlist/)([A-Za-z0-9_-]{10,64})");
 
+    private static final int MAX_RESULTS = 100;
+    private static final int MAX_CONTINUATION_PAGES = 10;
+
     /** Initialises the extractor's process-wide state. */
     public DharaBackend() {
         NewPipe.init(new DharaDownloader());
@@ -135,18 +138,21 @@ public final class DharaBackend implements Backend {
                         "This channel has no public playlists tab");
             }
 
-            int max = Math.max(1, limit);
+            int max = Math.max(1, Math.min(limit, MAX_RESULTS));
             List<PlaylistRef> out = new ArrayList<>();
             ChannelTabInfo page = ChannelTabInfo.getInfo(ServiceList.YouTube, playlistsTab);
 
             appendPlaylists(out, page.getRelatedItems(), max);
             org.schabi.newpipe.extractor.Page next = page.getNextPage();
 
-            while (out.size() < max && next != null) {
+            int continuationPages = 0;
+            while (out.size() < max && next != null
+                    && continuationPages < MAX_CONTINUATION_PAGES) {
                 InfoItemsPage<InfoItem> more =
                         ChannelTabInfo.getMoreItems(ServiceList.YouTube, playlistsTab, next);
                 appendPlaylists(out, more.getItems(), max);
                 next = more.getNextPage();
+                continuationPages++;
             }
             return out;
         } catch (ResolveException e) {
@@ -188,7 +194,7 @@ public final class DharaBackend implements Backend {
     @Override public List<Track> playlistVideos(String playlistId, int limit)
             throws ResolveException {
         try {
-            int max = Math.max(1, limit);
+            int max = Math.max(1, Math.min(limit, MAX_RESULTS));
             String url = "https://www.youtube.com/playlist?list=" + playlistId;
             PlaylistInfo page = PlaylistInfo.getInfo(ServiceList.YouTube, url);
 
@@ -196,11 +202,14 @@ public final class DharaBackend implements Backend {
             appendPlaylistTracks(out, page.getRelatedItems(), max);
             org.schabi.newpipe.extractor.Page next = page.getNextPage();
 
-            while (out.size() < max && next != null) {
+            int continuationPages = 0;
+            while (out.size() < max && next != null
+                    && continuationPages < MAX_CONTINUATION_PAGES) {
                 InfoItemsPage<StreamInfoItem> more =
                         PlaylistInfo.getMoreItems(ServiceList.YouTube, url, next);
                 appendPlaylistTracks(out, more.getItems(), max);
                 next = more.getNextPage();
+                continuationPages++;
             }
             return out;
         } catch (IOException | ExtractionException e) {
