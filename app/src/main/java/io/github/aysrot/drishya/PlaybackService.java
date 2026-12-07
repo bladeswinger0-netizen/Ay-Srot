@@ -22,6 +22,7 @@ import java.util.List;
 public final class PlaybackService extends MediaSessionService {
     private MediaSession session;
 
+    @androidx.media3.common.util.UnstableApi
     @Override
     public void onCreate() {
         super.onCreate();
