@@ -115,6 +115,114 @@ public final class CoreTest {
         }
         check(retiredRejected, "retired engine rejects new leases");
 
+        // A bounded engine must reject excess work without running it on caller threads.
+        final int overloadCallers = 21;
+        java.util.concurrent.CountDownLatch callersReady =
+                new java.util.concurrent.CountDownLatch(overloadCallers);
+        java.util.concurrent.CountDownLatch startCallers =
+                new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch workersStarted =
+                new java.util.concurrent.CountDownLatch(4);
+        java.util.concurrent.CountDownLatch releaseWorkers =
+                new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch overloadObserved =
+                new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger overloadSuccesses = new AtomicInteger();
+        AtomicInteger overloadRejections = new AtomicInteger();
+        AtomicInteger overloadUnexpected = new AtomicInteger();
+
+        Backend saturatedBackend = new Backend() {
+            public String name() { return "saturated"; }
+
+            public List<Track> search(String query, int limit) throws ResolveException {
+                workersStarted.countDown();
+                try {
+                    if (!releaseWorkers.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new ResolveException(Kind.NETWORK, "overload test release timed out");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new ResolveException(Kind.NETWORK, "overload test interrupted");
+                }
+                return Collections.singletonList(
+                        new Track("abcdefghijk", "saturated", "", 1));
+            }
+
+            public Resolved resolve(String id) throws ResolveException {
+                throw new ResolveException(Kind.UNAVAILABLE, "unused in overload test");
+            }
+        };
+
+        SrotEngine saturatedEngine = new SrotEngine(
+                Collections.singletonList(saturatedBackend),
+                50, 10_000, System::currentTimeMillis);
+        Thread[] overloadThreads = new Thread[overloadCallers];
+
+        try {
+            for (int i = 0; i < overloadCallers; i++) {
+                final int request = i;
+                overloadThreads[i] = new Thread(() -> {
+                    callersReady.countDown();
+                    try {
+                        startCallers.await();
+                        List<Track> result = saturatedEngine.search(
+                                "overload-" + request, 1);
+                        if (result.size() == 1) overloadSuccesses.incrementAndGet();
+                        else overloadUnexpected.incrementAndGet();
+                    } catch (ResolveException e) {
+                        if (e.kind == Kind.TIMEOUT) {
+                            overloadRejections.incrementAndGet();
+                            overloadObserved.countDown();
+                        } else {
+                            overloadUnexpected.incrementAndGet();
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        overloadUnexpected.incrementAndGet();
+                    }
+                }, "engine-overload-" + i);
+                overloadThreads[i].start();
+            }
+
+            check(callersReady.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                    "overload callers are ready");
+            startCallers.countDown();
+
+            boolean workersReady = workersStarted.await(
+                    5, java.util.concurrent.TimeUnit.SECONDS);
+            boolean rejected = overloadObserved.await(
+                    5, java.util.concurrent.TimeUnit.SECONDS);
+
+            releaseWorkers.countDown();
+
+            for (Thread thread : overloadThreads) {
+                thread.join(6_000);
+            }
+
+            check(workersReady, "all four engine workers become occupied");
+            check(rejected, "excess backend work is rejected");
+            check(overloadRejections.get() >= 1,
+                    "overload returns a controlled timeout result");
+            check(overloadSuccesses.get() == 20,
+                    "all accepted worker and queued requests complete");
+            check(overloadUnexpected.get() == 0,
+                    "overload produces no unexpected errors");
+        } finally {
+            startCallers.countDown();
+            releaseWorkers.countDown();
+            for (Thread thread : overloadThreads) {
+                if (thread != null && thread.isAlive()) {
+                    thread.interrupt();
+                }
+            }
+            for (Thread thread : overloadThreads) {
+                if (thread != null && thread.isAlive()) {
+                    thread.join(1_000);
+                }
+            }
+            saturatedEngine.close();
+        }
+
         AtomicLong now = new AtomicLong(1_800_000_000_000L);
         String id = "abcdefghijk";
 

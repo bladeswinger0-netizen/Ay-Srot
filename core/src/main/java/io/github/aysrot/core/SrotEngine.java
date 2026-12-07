@@ -8,15 +8,18 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -30,6 +33,8 @@ import io.github.aysrot.core.ResolveException.Kind;
  */
 public final class SrotEngine implements AutoCloseable {
     private static final int CACHE_SIZE = 200;
+    private static final int ENGINE_WORKERS = 4;
+    private static final int ENGINE_QUEUE_CAPACITY = 16;
     private static final long DEFAULT_TTL_MS = 10 * 60_000, EXPIRY_MARGIN_MS = 5 * 60_000;
     private static final Pattern EXPIRE = Pattern.compile("[?&/]expire[=/](\\d{9,11})");
 
@@ -41,15 +46,31 @@ public final class SrotEngine implements AutoCloseable {
         Cached(Resolved value, long expiresAt) { this.value = value; this.expiresAt = expiresAt; }
     }
 
+    private static final class Attempt<T> {
+        final Backend backend;
+        final Future<T> future;
+        final AtomicBoolean running;
+
+        Attempt(Backend backend, Future<T> future, AtomicBoolean running) {
+            this.backend = backend;
+            this.future = future;
+            this.running = running;
+        }
+    }
+
     private final List<Backend> backends;
     private final Map<Backend, Health> health = new LinkedHashMap<>();
     private final long hedgeDelayMs, timeoutMs;
     private final LongSupplier clock;
-    private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
-        Thread t = new Thread(r, "srot");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService pool = new ThreadPoolExecutor(
+            ENGINE_WORKERS, ENGINE_WORKERS, 0L, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(ENGINE_QUEUE_CAPACITY),
+            r -> {
+                Thread t = new Thread(r, "srot");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.AbortPolicy());
     private final Map<String, FutureTask<Resolved>> inFlight = new ConcurrentHashMap<>();
     private final Map<String, Cached> cache = Collections.synchronizedMap(
             new LinkedHashMap<String, Cached>(16, 0.75f, true) {
@@ -162,56 +183,95 @@ public final class SrotEngine implements AutoCloseable {
     private <T> T route(Call<T> call) throws ResolveException {
         List<Backend> order = ranked();
         CompletionService<T> done = new ExecutorCompletionService<>(pool);
-        List<Future<T>> started = new ArrayList<>();
+        List<Attempt<T>> started = new ArrayList<>();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         ResolveException last = null;
         int next = 0, pending = 0;
+
         try {
             while (next < order.size() || pending > 0) {
                 if (pending == 0) {
-                    started.add(submit(done, order.get(next++), call));
-                    pending++;
+                    while (next < order.size() && pending == 0) {
+                        Backend backend = order.get(next++);
+                        try {
+                            AtomicBoolean running = new AtomicBoolean();
+                            Future<T> future = submit(done, backend, call, running);
+                            started.add(new Attempt<>(backend, future, running));
+                            pending++;
+                        } catch (RejectedExecutionException e) {
+                            last = new ResolveException(
+                                    Kind.TIMEOUT, "Backend capacity is busy", e);
+                        }
+                    }
+                    if (pending == 0) break;
                 }
+
                 long left = deadline - System.nanoTime();
                 if (left <= 0) break;
+
                 long wait = next < order.size()
-                        ? Math.min(left, TimeUnit.MILLISECONDS.toNanos(hedgeDelayMs)) : left;
-                Future<T> f = done.poll(wait, TimeUnit.NANOSECONDS);
-                if (f == null) {
+                        ? Math.min(left, TimeUnit.MILLISECONDS.toNanos(hedgeDelayMs))
+                        : left;
+
+                Future<T> completed = done.poll(wait, TimeUnit.NANOSECONDS);
+                if (completed == null) {
                     if (next < order.size() && System.nanoTime() < deadline) {
-                        started.add(submit(done, order.get(next++), call));
-                        pending++;
+                        Backend backend = order.get(next++);
+                        try {
+                            AtomicBoolean running = new AtomicBoolean();
+                            Future<T> future = submit(done, backend, call, running);
+                            started.add(new Attempt<>(backend, future, running));
+                            pending++;
+                        } catch (RejectedExecutionException e) {
+                            last = new ResolveException(
+                                    Kind.TIMEOUT, "Backend capacity is busy", e);
+                        }
                         continue;
                     }
                     break;
                 }
+
                 pending--;
                 try {
-                    return f.get();
+                    return completed.get();
                 } catch (ExecutionException e) {
                     last = e.getCause() instanceof ResolveException
                             ? (ResolveException) e.getCause()
-                            : new ResolveException(Kind.BROKEN, "Backend crashed", e.getCause());
+                            : new ResolveException(
+                                    Kind.BROKEN, "Backend crashed", e.getCause());
                 }
             }
+
             if (pending > 0) {
-                for (int i = 0; i < started.size(); i++) {
-                    if (!started.get(i).isDone()) health.get(order.get(i)).failure();
+                for (Attempt<T> attempt : started) {
+                    if (attempt.running.get() && !attempt.future.isDone()) {
+                        health.get(attempt.backend).failure();
+                    }
                 }
-                throw new ResolveException(Kind.TIMEOUT, "No backend answered in time", last);
+                throw new ResolveException(
+                        Kind.TIMEOUT, "No backend answered in time", last);
             }
-            throw last != null ? last : new ResolveException(Kind.TIMEOUT, "No backend answered in time");
+
+            throw last != null
+                    ? last
+                    : new ResolveException(
+                            Kind.TIMEOUT, "No backend answered in time");
+
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new ResolveException(Kind.TIMEOUT, "Interrupted", e);
         } finally {
-            for (Future<T> f : started) f.cancel(true);
+            for (Attempt<T> attempt : started) {
+                attempt.future.cancel(true);
+            }
         }
     }
 
-    private <T> Future<T> submit(CompletionService<T> done, Backend b, Call<T> call) {
+    private <T> Future<T> submit(CompletionService<T> done, Backend b,
+            Call<T> call, AtomicBoolean running) {
         Health h = health.get(b);
         return done.submit(() -> {
+            running.set(true);
             long start = System.nanoTime();
             try {
                 T out = call.on(b);
