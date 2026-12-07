@@ -432,6 +432,7 @@ public final class CoreTest {
                 new VideoSource("hd", 1080, false, null), new VideoSource("later", 1080, false, null)), "z");
         check(v.videos.size() == 2 && v.videos.get(0).url.equals("hd"), "one per height, tallest first");
         check(v.video(720).url.equals("muxed360") && v.video(100).url.equals("muxed360") && v.video(2160).url.equals("hd"), "pick video");
+        check(v.video(-1).url.equals("hd"), "auto selects highest available video");
         check(new Resolved(v.track, Collections.<AudioSource>emptyList(), v.videos, "z").videos.size() == 1, "silent needs audio");
 
         Track plain = new Track(id, "t", "a", 1);

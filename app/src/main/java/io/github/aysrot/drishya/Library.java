@@ -157,7 +157,9 @@ final class Library {
         }
     }
 
-    int maxHeight() { return prefs.getInt("height", 720); }
+    // -1 means automatically use the highest available video resolution.
+    // Zero remains reserved for audio-only playback.
+    int maxHeight() { return prefs.getInt("height", -1); }
     void maxHeight(int h) { prefs.edit().putInt("height", h).apply(); }
     boolean autoplay() { return prefs.getBoolean("autoplay", true); }
     void autoplay(boolean on) { prefs.edit().putBoolean("autoplay", on).apply(); }

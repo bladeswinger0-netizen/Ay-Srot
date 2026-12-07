@@ -47,6 +47,8 @@ public final class Resolved {
 
     /** Tallest video not above the cap, else the shortest; null if there is no video. */
     public VideoSource video(int maxHeight) {
+        // A negative cap means Auto: videos are already sorted tallest first.
+        if (maxHeight < 0) return videos.isEmpty() ? null : videos.get(0);
         for (VideoSource v : videos) if (v.height <= maxHeight) return v;
         return videos.isEmpty() ? null : videos.get(videos.size() - 1);
     }

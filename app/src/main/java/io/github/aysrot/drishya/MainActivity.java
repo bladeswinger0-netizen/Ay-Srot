@@ -1045,7 +1045,8 @@ public final class MainActivity extends Activity {
     }
 
     private static String qualityLabel(int height) {
-        if (height <= 0) return "Audio only";
+        if (height < 0) return "Highest available";
+        if (height == 0) return "Audio only";
         int[] standard = {144, 240, 360, 480, 720, 1080, 1440, 2160};
         int nearest = standard[0];
         for (int candidate : standard) {
@@ -1061,6 +1062,7 @@ public final class MainActivity extends Activity {
         if (current == null || player == null) return;
         List<String> names = new ArrayList<>();
         List<Integer> heights = new ArrayList<>();
+        names.add("Auto · Highest available"); heights.add(-1);
         for (VideoSource v : current.videos) { names.add(qualityLabel(v.height)); heights.add(v.height); }
         if (!current.sources.isEmpty()) { names.add("Audio only"); heights.add(0); }
         new AlertDialog.Builder(this).setTitle("Quality")
@@ -1110,7 +1112,7 @@ public final class MainActivity extends Activity {
                     .setPositiveButton("OK", null).show();
             return;
         }
-        String quality = qualityLabel(library.maxHeight()) + (library.maxHeight() == 0 ? "" : " maximum");
+        String quality = qualityLabel(library.maxHeight()) + (library.maxHeight() > 0 ? " maximum" : "");
         String speed = new java.text.DecimalFormat("0.##", java.text.DecimalFormatSymbols.getInstance(Locale.ROOT))
                 .format(player.getPlaybackParameters().speed) + "×";
         String captions = current.captions.isEmpty() ? "Not available"
@@ -1153,8 +1155,8 @@ public final class MainActivity extends Activity {
         TextView quality = text("Default quality · " + qualityLabel(library.maxHeight()), 14, GOLD);
         quality.setPadding(0, dp(12), 0, dp(8));
         quality.setOnClickListener(v -> {
-            String[] choices = {"144p", "240p", "360p", "480p", "720p", "1080p", "Audio only"};
-            int[] heights = {144, 240, 360, 480, 720, 1080, 0};
+            String[] choices = {"Auto · Highest available", "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p", "Audio only"};
+            int[] heights = {-1, 2160, 1440, 1080, 720, 480, 360, 240, 144, 0};
             new AlertDialog.Builder(this).setTitle("Default playback quality").setItems(choices, (dialog, which) -> {
                 library.maxHeight(heights[which]);
                 quality.setText("Default quality · " + qualityLabel(heights[which]));
