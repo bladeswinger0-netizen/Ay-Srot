@@ -50,9 +50,11 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import io.github.aysrot.core.AudioSource;
 import io.github.aysrot.core.Caption;
@@ -68,7 +70,8 @@ public final class MainActivity extends Activity {
             TEXT = Color.rgb(244, 240, 231), CARD = Color.rgb(18, 17, 19), LINE = Color.rgb(54, 48, 39);
 
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService work = Executors.newCachedThreadPool();
+    private final ExecutorService playbackWork = boundedExecutor(2, 4, "srot-playback");
+    private final ExecutorService browseWork = boundedExecutor(2, 8, "srot-browse");
     private final Thumbs thumbs = new Thumbs();
     private final List<Row> rows = new ArrayList<>();
     private final List<Track> queue = new ArrayList<>();
@@ -187,7 +190,7 @@ public final class MainActivity extends Activity {
             int mine = playRequest;
 
             try {
-                work.execute(() -> {
+                playbackWork.execute(() -> {
                     try (SrotEngine.Lease lease = app().acquireEngine()) {
                         SrotEngine engine = lease.engine();
 
@@ -226,6 +229,38 @@ public final class MainActivity extends Activity {
             }
         }
     };
+
+    private static ExecutorService boundedExecutor(int threads, int queued, String name) {
+        return new ThreadPoolExecutor(
+                threads, threads, 0L, TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(queued),
+                task -> {
+                    Thread thread = new Thread(task, name);
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy());
+    }
+
+    private void submitBrowse(int request, Runnable task) {
+        try {
+            browseWork.execute(task);
+        } catch (RejectedExecutionException e) {
+            if (!destroyed && request == listRequest) {
+                status("Too many browsing requests. Please try again shortly.");
+            }
+        }
+    }
+
+    private void submitPlayback(int request, Runnable task, String busyMessage) {
+        try {
+            playbackWork.execute(task);
+        } catch (RejectedExecutionException e) {
+            if (!destroyed && request == playRequest) {
+                status(busyMessage);
+            }
+        }
+    }
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -280,7 +315,7 @@ public final class MainActivity extends Activity {
 
         int mine = ++playRequest;
         try {
-            work.execute(() -> {
+            playbackWork.execute(() -> {
                 try (SrotEngine.Lease lease = app().acquireEngine()) {
                     SrotEngine engine = lease.engine();
 
@@ -333,7 +368,8 @@ public final class MainActivity extends Activity {
         MediaController.releaseFuture(controllerFuture);
         // Clear queued UI callbacks; request tokens reject results posted later by workers.
         main.removeCallbacksAndMessages(null);
-        work.shutdownNow();
+        playbackWork.shutdownNow();
+        browseWork.shutdownNow();
         thumbs.close();
         super.onDestroy();
     }
@@ -753,7 +789,7 @@ public final class MainActivity extends Activity {
     private void openChannel(String channelId, String name) {
         int mine = ++listRequest;
         show("", new ArrayList<>(), "Loading channel…");
-        work.execute(() -> {
+        submitBrowse(mine, () -> {
             try (SrotEngine.Lease lease = app().acquireEngine()) {
                 SrotEngine engine = lease.engine();
 
@@ -798,7 +834,7 @@ public final class MainActivity extends Activity {
     private void openRemotePlaylist(PlaylistRef p) {
         int mine = ++listRequest;
         show("", new ArrayList<>(), "Loading playlist…");
-        work.execute(() -> {
+        submitBrowse(mine, () -> {
             try (SrotEngine.Lease lease = app().acquireEngine()) {
                 SrotEngine engine = lease.engine();
 
@@ -826,7 +862,7 @@ public final class MainActivity extends Activity {
         ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(), 0);
         query.clearFocus();
         show("", new ArrayList<>(), "Searching…");
-        work.execute(() -> {
+        submitBrowse(mine, () -> {
             try (SrotEngine.Lease lease = app().acquireEngine()) {
                 SrotEngine engine = lease.engine();
 
@@ -858,7 +894,7 @@ public final class MainActivity extends Activity {
         nowTitle.setText(t.title);
         showMeta(t, null);
         show("", new ArrayList<>(), "Loading…");
-        work.execute(() -> {
+        submitPlayback(mine, () -> {
             try (SrotEngine.Lease lease = app().acquireEngine()) {
                 SrotEngine engine = lease.engine();
 
@@ -909,7 +945,7 @@ public final class MainActivity extends Activity {
                 }
 
             }
-        });
+        }, "Playback is busy. Try again shortly.");
     }
 
     private void play(long atMs) {
