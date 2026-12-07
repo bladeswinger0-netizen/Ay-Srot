@@ -71,7 +71,24 @@ public final class SrotEngine implements AutoCloseable {
                 return t;
             },
             new ThreadPoolExecutor.AbortPolicy());
-    private final Map<String, FutureTask<Resolved>> inFlight = new ConcurrentHashMap<>();
+    private static final class Flight {
+        FutureTask<Resolved> task;
+    }
+
+    private final Map<String, Flight> inFlight = new ConcurrentHashMap<>();
+
+    // Fixed stripes avoid an unbounded per-video lock registry.
+    private final Object[] resolutionLocks = createResolutionLocks();
+
+    private static Object[] createResolutionLocks() {
+        Object[] locks = new Object[64];
+        for (int i = 0; i < locks.length; i++) locks[i] = new Object();
+        return locks;
+    }
+
+    private Object resolutionLock(String id) {
+        return resolutionLocks[(id.hashCode() & 0x7fffffff) % resolutionLocks.length];
+    }
     private final Map<String, Cached> cache = Collections.synchronizedMap(
             new LinkedHashMap<String, Cached>(16, 0.75f, true) {
                 @Override protected boolean removeEldestEntry(Map.Entry<String, Cached> e) {
@@ -120,29 +137,62 @@ public final class SrotEngine implements AutoCloseable {
 
     public Resolved resolve(String idOrLink) throws ResolveException {
         String id = VideoId.parse(idOrLink);
-        Cached hit = cache.get(id);
-        if (hit != null && clock.getAsLong() < hit.expiresAt) return hit.value;
+        Object lock = resolutionLock(id);
+        Flight flight;
+        boolean owner = false;
 
-        FutureTask<Resolved> mine = new FutureTask<>(() -> {
-            Resolved r = route(b -> {
-                Resolved out = b.resolve(id);
-                if (out == null || (out.sources.isEmpty() && out.videos.isEmpty())) {
-                    throw new ResolveException(Kind.BROKEN, b.name() + " returned nothing playable");
-                }
-                return out;
-            });
-            cache.put(id, new Cached(r, expiryOf(r)));
-            return r;
-        });
-        FutureTask<Resolved> running = inFlight.putIfAbsent(id, mine);
-        if (running == null) {
-            try { mine.run(); } finally { inFlight.remove(id, mine); }
-            running = mine;
+        synchronized (lock) {
+            Cached hit = cache.get(id);
+            long now = clock.getAsLong();
+
+            if (hit != null && now < hit.expiresAt) return hit.value;
+            if (hit != null) cache.remove(id);
+
+            flight = inFlight.get(id);
+            if (flight == null) {
+                Flight created = new Flight();
+                created.task = new FutureTask<>(() -> {
+                    Resolved r = route(b -> {
+                        Resolved out = b.resolve(id);
+                        if (out == null || (out.sources.isEmpty() && out.videos.isEmpty())) {
+                            throw new ResolveException(
+                                    Kind.BROKEN, b.name() + " returned nothing playable");
+                        }
+                        return out;
+                    });
+
+                    // Only the currently registered flight may publish to cache.
+                    synchronized (lock) {
+                        if (inFlight.get(id) == created) {
+                            cache.put(id, new Cached(r, expiryOf(r)));
+                        }
+                    }
+                    return r;
+                });
+
+                inFlight.put(id, created);
+                flight = created;
+                owner = true;
+            }
         }
+
+        if (owner) {
+            try {
+                flight.task.run();
+            } finally {
+                synchronized (lock) {
+                    // An older completion must never remove a newer flight.
+                    if (inFlight.get(id) == flight) inFlight.remove(id);
+                }
+            }
+        }
+
         try {
-            return running.get();
+            return flight.task.get();
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof ResolveException) throw (ResolveException) e.getCause();
+            if (e.getCause() instanceof ResolveException) {
+                throw (ResolveException) e.getCause();
+            }
             throw new ResolveException(Kind.BROKEN, "Unexpected failure", e.getCause());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -150,9 +200,16 @@ public final class SrotEngine implements AutoCloseable {
         }
     }
 
-    /** Call when the player gets HTTP 403/410 for a resolved URL, then resolve again. */
+    /** Invalidate cached and in-flight results after an expired or forbidden stream URL. */
     public void invalidate(String idOrLink) throws ResolveException {
-        cache.remove(VideoId.parse(idOrLink));
+        String id = VideoId.parse(idOrLink);
+        Object lock = resolutionLock(id);
+
+        synchronized (lock) {
+            cache.remove(id);
+            // Existing callers may finish their old task, but new callers cannot join it.
+            inFlight.remove(id);
+        }
     }
 
     private long expiryOf(Resolved r) {

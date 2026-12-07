@@ -289,6 +289,96 @@ public final class CoreTest {
             check(once.calls.get() == 1, "de-duplicated");
         }
 
+        // Invalidating an in-flight resolution must isolate subsequent callers
+        // from the old task and prevent its late result from overwriting the cache.
+        java.util.concurrent.CountDownLatch oldResolveStarted =
+                new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch releaseOldResolve =
+                new java.util.concurrent.CountDownLatch(1);
+        AtomicInteger invalidationCalls = new AtomicInteger();
+        AtomicReference<Resolved> oldResolveResult = new AtomicReference<>();
+        AtomicReference<Throwable> oldResolveFailure = new AtomicReference<>();
+
+        Backend invalidationBackend = new Backend() {
+            public String name() { return "invalidation-race"; }
+
+            public List<Track> search(String query, int limit) {
+                return Collections.emptyList();
+            }
+
+            public Resolved resolve(String requestedId) throws ResolveException {
+                int call = invalidationCalls.incrementAndGet();
+                String url;
+                if (call == 1) {
+                    oldResolveStarted.countDown();
+                    try {
+                        if (!releaseOldResolve.await(15,
+                                java.util.concurrent.TimeUnit.SECONDS)) {
+                            throw new ResolveException(Kind.TIMEOUT,
+                                    "invalidation test release timed out");
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new ResolveException(Kind.TIMEOUT,
+                                "invalidation test interrupted", e);
+                    }
+                    url = "https://x.test/old";
+                } else {
+                    url = "https://x.test/new";
+                }
+
+                return new Resolved(
+                        new Track(requestedId, "race", "", 1),
+                        Collections.singletonList(
+                                new AudioSource(url, "audio/webm", 128, null)),
+                        name());
+            }
+        };
+
+        try (SrotEngine e = new SrotEngine(
+                Collections.singletonList(invalidationBackend),
+                20_000, 10_000, System::currentTimeMillis)) {
+            Thread oldResolver = new Thread(() -> {
+                try {
+                    oldResolveResult.set(e.resolve(id));
+                } catch (Throwable failure) {
+                    oldResolveFailure.set(failure);
+                }
+            }, "in-flight-invalidation-test");
+
+            boolean started;
+            try {
+                oldResolver.start();
+                started = oldResolveStarted.await(
+                        3, java.util.concurrent.TimeUnit.SECONDS);
+                check(started, "first resolution enters backend before invalidation");
+
+                if (started) {
+                    e.invalidate(id);
+                    Resolved fresh = e.resolve(id);
+                    check(fresh.sources.get(0).url.equals("https://x.test/new"),
+                            "post-invalidation caller starts a fresh resolution");
+                }
+            } finally {
+                releaseOldResolve.countDown();
+                oldResolver.join(5_000);
+            }
+
+            check(!oldResolver.isAlive(), "old resolution finishes after release");
+            check(oldResolveFailure.get() == null && oldResolveResult.get() != null,
+                    "existing waiter can finish its original resolution");
+
+            if (oldResolveResult.get() != null) {
+                check(oldResolveResult.get().sources.get(0).url.equals("https://x.test/old"),
+                        "original waiter receives its original result");
+            }
+
+            check(e.resolve(id).sources.get(0).url.equals("https://x.test/new"),
+                    "late old completion cannot overwrite the fresh cache entry");
+            check(invalidationCalls.get() == 2,
+                    "invalidation starts one new backend resolution, not a duplicate");
+        }
+
         Resolved r = new Resolved(new Track(id, "", "", 0), Arrays.asList(
                 new AudioSource("u1", "", 48, null), new AudioSource("u2", "", 160, null)), "z");
         check(r.best(128).url.equals("u1") && r.best(320).url.equals("u2") && r.best(10).url.equals("u1"), "quality");
