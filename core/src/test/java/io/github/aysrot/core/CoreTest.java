@@ -216,6 +216,109 @@ public final class CoreTest {
         check(new Resolved(plain, Collections.<AudioSource>emptyList(), Collections.<VideoSource>emptyList(), "z").captions.isEmpty(),
                 "no captions by default");
 
+        // Setu protocol parser: valid encoded text remains lossless.
+        String wire = "T\tabcdefghijk\t%E0%A4%97%E0%A5%80%E0%A4%A4%09Tab%20%26%20100%25\tA%0AB\t61\t\t\t\n";
+        List<String[]> parsed = SetuBackend.readRows(
+                new java.io.ByteArrayInputStream(
+                        wire.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        check(parsed.size() == 1
+                && parsed.get(0).length == 8
+                && parsed.get(0)[2].equals("गीत\tTab & 100%")
+                && parsed.get(0)[3].equals("A\nB"),
+                "Setu parser preserves encoded text and validates track shape");
+
+        boolean badEscape = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    "T\tabcdefghijk\t%Q0\ta\t1\t\t\t\n".getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (ResolveException e) {
+            badEscape = e.kind == Kind.BROKEN;
+        }
+        check(badEscape, "Setu rejects malformed percent encoding");
+
+        boolean badShape = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    "T\ttoo-few-fields\n".getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (ResolveException e) {
+            badShape = e.kind == Kind.BROKEN;
+        }
+        check(badShape, "Setu rejects malformed record shape");
+
+        boolean badNumber = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    "T\tabcdefghijk\tTitle\tArtist\tNaN\t\t\t\n".getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (ResolveException e) {
+            badNumber = e.kind == Kind.BROKEN;
+        }
+        check(badNumber, "Setu rejects invalid numeric fields");
+
+        boolean negativeNumber = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    "T\tabcdefghijk\tTitle\tArtist\t-1\t\t\t\n".getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (ResolveException e) {
+            negativeNumber = e.kind == Kind.BROKEN;
+        }
+        check(negativeNumber, "Setu rejects negative numeric fields");
+
+        boolean badBoolean = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    "V\thttps%3A%2F%2Fx.test%2Fa\t720\t2\n".getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (ResolveException e) {
+            badBoolean = e.kind == Kind.BROKEN;
+        }
+        check(badBoolean, "Setu rejects invalid boolean fields");
+
+        boolean unknownRecord = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    "X\tunknown\n".getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (ResolveException e) {
+            unknownRecord = e.kind == Kind.BROKEN;
+        }
+        check(unknownRecord, "Setu rejects unknown record type");
+
+        boolean oversized = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    new byte[SetuBackend.MAX_RESPONSE_BYTES + 1]));
+        } catch (ResolveException e) {
+            oversized = e.kind == Kind.BROKEN;
+        }
+        check(oversized, "Setu rejects oversized response");
+
+        boolean tooManyRows = false;
+        try {
+            StringBuilder many = new StringBuilder();
+            for (int i = 0; i <= SetuBackend.MAX_RECORDS; i++) {
+                many.append("P\tplaylist\tTitle\t4\n");
+            }
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    many.toString().getBytes(
+                            java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (ResolveException e) {
+            tooManyRows = e.kind == Kind.BROKEN;
+        }
+        check(tooManyRows, "Setu rejects excessive record count");
+
+        boolean invalidUtf8 = false;
+        try {
+            SetuBackend.readRows(new java.io.ByteArrayInputStream(
+                    new byte[]{'T', '\t', (byte) 0xC3, (byte) 0x28, '\n'}));
+        } catch (ResolveException e) {
+            invalidUtf8 = e.kind == Kind.BROKEN;
+        }
+        check(invalidUtf8, "Setu rejects invalid UTF-8");
+
         String url = System.getenv("SROT_URL");
         if (url != null) {
             SetuBackend s = new SetuBackend(url, System.getenv("SROT_TOKEN"));

@@ -72,7 +72,7 @@ public final class SetuBackend implements Backend {
         int kbps = 0;
         Map<String, String> headers = new LinkedHashMap<>();
         for (String[] f : get("/resolve?id=" + encode(id))) {
-            if (f[0].equals("T") && (f.length == 5 || f.length == 7 || f.length == 8)) {
+            if (f[0].equals("T") && f.length == 8) {
                 track = track(f);
             } else if (f[0].equals("C") && f.length == 5) {
                 captions.add(new Caption(f[1], f[2], f[3], f[4].equals("1")));
@@ -94,10 +94,10 @@ public final class SetuBackend implements Backend {
     }
 
     private static Track track(String[] f) throws ResolveException {
-        // Fields 5 and 6 (views, upload date) are optional and may be empty: unknown, never guessed.
-        long views = f.length >= 7 && !f[5].isEmpty() ? number(f[5]) : -1;
-        String date = f.length >= 7 ? f[6] : "";
-        String channel = f.length == 8 ? f[7] : "";
+        // Views may be empty when unknown; upload date and channel ID are supplied by the server.
+        long views = !f[5].isEmpty() ? number(f[5]) : -1;
+        String date = f[6];
+        String channel = f[7];
         return new Track(f[1], f[2], f[3], number(f[4]), views, date, channel);
     }
 
@@ -117,6 +117,161 @@ public final class SetuBackend implements Backend {
         }
     }
 
+    static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+    static final int MAX_RECORDS = 4096;
+
+    private static final class ResponseTooLargeException extends IOException {
+        private static final long serialVersionUID = 1L;
+
+        ResponseTooLargeException() {
+            super("Setu response exceeds size limit");
+        }
+    }
+
+    /**
+     * Enforces a byte ceiling without buffering the complete response.
+     * Reads at most one byte beyond the limit to distinguish EOF from overflow.
+     */
+    private static final class LimitedInputStream extends InputStream {
+        private final InputStream in;
+        private long count;
+
+        LimitedInputStream(InputStream in) {
+            this.in = in;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = in.read();
+            if (value == -1) return -1;
+            if (count >= MAX_RESPONSE_BYTES) {
+                throw new ResponseTooLargeException();
+            }
+            count++;
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length)
+                throws IOException {
+            if (length == 0) return 0;
+
+            long remaining = MAX_RESPONSE_BYTES - count;
+            int allowed = (int) Math.min((long) length, remaining + 1);
+            int n = in.read(buffer, offset, allowed);
+
+            if (n > 0) {
+                if (n > remaining) throw new ResponseTooLargeException();
+                count += n;
+            }
+            return n;
+        }
+    }
+
+    /**
+     * Read and validate the Setu wire response incrementally.
+     * Network I/O errors remain IOException; invalid protocol data is BROKEN.
+     */
+    static List<String[]> readRows(InputStream in)
+            throws IOException, ResolveException {
+        List<String[]> rows = new ArrayList<>();
+
+        java.nio.charset.CharsetDecoder decoder =
+                StandardCharsets.UTF_8.newDecoder()
+                        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+
+        try {
+            BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(new LimitedInputStream(in), decoder),
+                    8192);
+
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty()) {
+                    throw new ResolveException(
+                            Kind.BROKEN, "Setu sent an empty record");
+                }
+
+                if (rows.size() >= MAX_RECORDS) {
+                    throw new ResolveException(
+                            Kind.BROKEN, "Setu response has too many records");
+                }
+
+                String[] fields = line.split("\\t", -1);
+                try {
+                    for (int i = 0; i < fields.length; i++) {
+                        fields[i] = URLDecoder.decode(fields[i], "UTF-8");
+                    }
+                } catch (IllegalArgumentException e) {
+                    throw new ResolveException(
+                            Kind.BROKEN, "Setu sent invalid field encoding", e);
+                } catch (UnsupportedEncodingException e) {
+                    throw new AssertionError(e);
+                }
+
+                if (!validRecord(fields)) {
+                    throw new ResolveException(
+                            Kind.BROKEN, "Setu sent an invalid record");
+                }
+
+                rows.add(fields);
+            }
+        } catch (ResponseTooLargeException e) {
+            throw new ResolveException(
+                    Kind.BROKEN, "Setu response exceeds size limit", e);
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new ResolveException(
+                    Kind.BROKEN, "Setu sent invalid UTF-8", e);
+        }
+
+        return rows;
+    }
+
+    private static boolean integerField(String value) {
+        if (value == null || value.isEmpty()) return false;
+        try {
+            return Long.parseLong(value) >= 0;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean optionalIntegerField(String value) {
+        return value != null && (value.isEmpty() || integerField(value));
+    }
+
+    private static boolean booleanField(String value) {
+        return "0".equals(value) || "1".equals(value);
+    }
+
+    private static boolean validRecord(String[] f) {
+        if (f.length == 0) return false;
+
+        switch (f[0]) {
+            case "T":
+                return f.length == 8
+                        && integerField(f[4])
+                        && optionalIntegerField(f[5]);
+            case "S":
+                return f.length == 4 && integerField(f[3]);
+            case "C":
+                return f.length == 5 && booleanField(f[4]);
+            case "P":
+                return f.length == 4 && optionalIntegerField(f[3]);
+            case "H":
+                return f.length == 3;
+            case "V":
+                return f.length == 4
+                        && integerField(f[2])
+                        && booleanField(f[3]);
+            case "OK":
+                return f.length == 1;
+            default:
+                return false;
+        }
+    }
+
     private List<String[]> get(String path) throws ResolveException {
         HttpURLConnection c = null;
         try {
@@ -125,25 +280,23 @@ public final class SetuBackend implements Backend {
             c.setReadTimeout(30_000);
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("Authorization", "Bearer " + token);
+
             int code = c.getResponseCode();
             if (code != 200) {
                 String kind = c.getHeaderField("X-Srot-Error");
                 Kind k = Kind.BROKEN;
-                for (Kind candidate : Kind.values()) if (candidate.name().equals(kind)) k = candidate;
+                for (Kind candidate : Kind.values()) {
+                    if (candidate.name().equals(kind)) k = candidate;
+                }
                 throw new ResolveException(k, "Setu answered HTTP " + code);
             }
-            List<String[]> rows = new ArrayList<>();
-            try (InputStream in = c.getInputStream();
-                 BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = r.readLine()) != null) {
-                    String[] f = line.split("\t", -1);
-                    for (int i = 0; i < f.length; i++) f[i] = URLDecoder.decode(f[i], "UTF-8");
-                    rows.add(f);
-                }
+
+            try (InputStream in = c.getInputStream()) {
+                return readRows(in);
             }
-            return rows;
-        } catch (IOException | IllegalArgumentException e) {
+        } catch (ResolveException e) {
+            throw e;
+        } catch (IOException e) {
             throw new ResolveException(Kind.NETWORK, "Cannot reach Setu", e);
         } finally {
             if (c != null) c.disconnect();
