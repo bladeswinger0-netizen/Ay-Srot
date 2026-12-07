@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   test:
+    name: Tests and bridge validation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -23,15 +24,17 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Offline tests
+      - name: Run offline tests
         run: bash test.sh
 
-      - name: Install yt-dlp and verify the bridge imports
+      - name: Install yt-dlp and verify bridge imports
         run: |
-          pip install -r setu/requirements.txt
+          python -m pip install -r setu/requirements.txt
           PYTHONPATH=setu python -c "import srot_setu.server"
 
   build:
+    name: Android build and release validation
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -47,23 +50,65 @@ jobs:
 
       - name: Build libraries, debug APK, unsigned release APK, and release lint
         run: |
-          gradle :core:jar :dhara:jar :app:assembleDebug :app:assembleRelease :app:lintRelease --no-daemon
+          gradle :core:jar :dhara:jar :app:assembleDebug :app:assembleRelease :app:lintRelease --no-daemon --stacktrace
 
-      - name: Upload debug APK
-        if: always()
+      - name: Verify APK archives and required contents
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          variants = {
+              "debug": Path("app/build/outputs/apk/debug"),
+              "release": Path("app/build/outputs/apk/release"),
+          }
+
+          for variant, directory in variants.items():
+              apks = sorted(directory.glob("*.apk"))
+              if len(apks) != 1:
+                  raise SystemExit(
+                      f"Expected exactly one {variant} APK in {directory}; found {len(apks)}"
+                  )
+
+              apk = apks[0]
+              if not apk.is_file() or apk.stat().st_size == 0:
+                  raise SystemExit(f"{variant} APK is missing or empty: {apk}")
+
+              with ZipFile(apk) as archive:
+                  names = set(archive.namelist())
+                  required = {"AndroidManifest.xml", "classes.dex"}
+                  missing = required - names
+                  if missing:
+                      raise SystemExit(
+                          f"{variant} APK is missing required entries: {sorted(missing)}"
+                      )
+
+                  corrupt = archive.testzip()
+                  if corrupt is not None:
+                      raise SystemExit(
+                          f"{variant} APK contains a corrupt archive entry: {corrupt}"
+                      )
+
+              print(f"VERIFIED {variant}: {apk} ({apk.stat().st_size} bytes)")
+          PY
+
+      - name: Upload verified debug APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ay-srot-apk
           path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 30
 
-      - name: Upload unsigned release APK
-        if: always()
+      - name: Upload verified unsigned release APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ay-srot-release-unsigned
           path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Upload release lint report
         if: always()
@@ -72,3 +117,4 @@ jobs:
           name: ay-srot-release-lint
           path: app/build/reports/lint-results-release.*
           if-no-files-found: warn
+          retention-days: 30
