@@ -4,6 +4,10 @@ package io.github.aysrot.dhara;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.List;
 
 import org.schabi.newpipe.extractor.InfoItem;
@@ -46,6 +50,35 @@ public final class DharaBackend implements Backend {
 
     private static final int MAX_RESULTS = 100;
     private static final int MAX_CONTINUATION_PAGES = 10;
+
+    /**
+     * Builds a fingerprint from all NewPipe continuation state.
+     * Page does not define value equality, so compare its exposed fields.
+     */
+    private static String continuationKey(
+            org.schabi.newpipe.extractor.Page page) {
+        StringBuilder key = new StringBuilder();
+
+        appendKeyPart(key, page.getUrl());
+        appendKeyPart(key, page.getId());
+        appendKeyPart(key, page.getIds() == null
+                ? null : page.getIds().toString());
+        appendKeyPart(key, page.getCookies() == null
+                ? null : new TreeMap<String, String>(
+                        page.getCookies()).toString());
+        appendKeyPart(key, Arrays.toString(page.getBody()));
+
+        return key.toString();
+    }
+
+    private static void appendKeyPart(StringBuilder key, String value) {
+        if (value == null) {
+            key.append("-1:");
+        } else {
+            key.append(value.length()).append(':').append(value);
+        }
+    }
+
 
     /** Initialises the extractor's process-wide state. */
     public DharaBackend() {
@@ -146,8 +179,10 @@ public final class DharaBackend implements Backend {
             org.schabi.newpipe.extractor.Page next = page.getNextPage();
 
             int continuationPages = 0;
+            Set<String> seenContinuations = new HashSet<>();
             while (out.size() < max && next != null
-                    && continuationPages < MAX_CONTINUATION_PAGES) {
+                    && continuationPages < MAX_CONTINUATION_PAGES
+                    && seenContinuations.add(continuationKey(next))) {
                 InfoItemsPage<InfoItem> more =
                         ChannelTabInfo.getMoreItems(ServiceList.YouTube, playlistsTab, next);
                 appendPlaylists(out, more.getItems(), max);
@@ -203,8 +238,10 @@ public final class DharaBackend implements Backend {
             org.schabi.newpipe.extractor.Page next = page.getNextPage();
 
             int continuationPages = 0;
+            Set<String> seenContinuations = new HashSet<>();
             while (out.size() < max && next != null
-                    && continuationPages < MAX_CONTINUATION_PAGES) {
+                    && continuationPages < MAX_CONTINUATION_PAGES
+                    && seenContinuations.add(continuationKey(next))) {
                 InfoItemsPage<StreamInfoItem> more =
                         PlaylistInfo.getMoreItems(ServiceList.YouTube, url, next);
                 appendPlaylistTracks(out, more.getItems(), max);
