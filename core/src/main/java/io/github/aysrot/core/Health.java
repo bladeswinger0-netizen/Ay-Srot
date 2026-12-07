@@ -34,4 +34,10 @@ final class Health {
 
     /** Lower is better. */
     synchronized double score() { return failures * 100_000.0 + latencyMs; }
+
+    synchronized int failures() { return failures; }
+
+    synchronized double latencyMs() { return latencyMs; }
+
+    synchronized long openUntil() { return openUntil; }
 }

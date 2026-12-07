@@ -379,6 +379,50 @@ public final class CoreTest {
                     "invalidation starts one new backend resolution, not a duplicate");
         }
 
+        // Diagnostics are bounded, chronological and contain no request identifiers.
+        AtomicInteger diagnosticCalls = new AtomicInteger();
+        Backend diagnosticBackend = new Backend() {
+            public String name() { return "diagnostic-test"; }
+
+            public List<Track> search(String query, int limit) {
+                diagnosticCalls.incrementAndGet();
+                return Collections.singletonList(new Track(id, "diagnostic", "", 1));
+            }
+
+            public Resolved resolve(String requestedId) throws ResolveException {
+                throw new ResolveException(Kind.UNAVAILABLE, "not used by this test");
+            }
+        };
+
+        try (SrotEngine e = new SrotEngine(
+                Collections.singletonList(diagnosticBackend))) {
+            for (int i = 0; i < 70; i++) {
+                e.search("diagnostic query", 1);
+            }
+
+            List<SrotEngine.DiagnosticEvent> events = e.diagnostics();
+            check(events.size() == 128, "diagnostic event history remains bounded");
+            check(events.get(0).sequence < events.get(events.size() - 1).sequence,
+                    "diagnostic events remain chronological");
+
+            boolean sawStart = false;
+            boolean sawSuccess = false;
+            for (SrotEngine.DiagnosticEvent event : events) {
+                if (event.type == SrotEngine.DiagnosticType.BACKEND_STARTED) sawStart = true;
+                if (event.type == SrotEngine.DiagnosticType.BACKEND_SUCCEEDED) sawSuccess = true;
+                check(!event.backend.contains(id),
+                        "diagnostic event does not contain request identifier");
+            }
+            check(sawStart && sawSuccess, "backend start and success events recorded");
+
+            List<SrotEngine.BackendHealthSnapshot> snapshots = e.backendHealth();
+            check(snapshots.size() == 1, "backend health snapshot available");
+            check(snapshots.get(0).backend.equals("diagnostic-test"),
+                    "health snapshot identifies backend");
+            check(snapshots.get(0).available, "successful backend remains available");
+            check(diagnosticCalls.get() == 70, "diagnostic instrumentation preserves requests");
+        }
+
         Resolved r = new Resolved(new Track(id, "", "", 0), Arrays.asList(
                 new AudioSource("u1", "", 48, null), new AudioSource("u2", "", 160, null)), "z");
         check(r.best(128).url.equals("u1") && r.best(320).url.equals("u2") && r.best(10).url.equals("u1"), "quality");

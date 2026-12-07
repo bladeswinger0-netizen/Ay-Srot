@@ -3,6 +3,7 @@
 package io.github.aysrot.core;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -35,6 +36,54 @@ public final class SrotEngine implements AutoCloseable {
     private static final int CACHE_SIZE = 200;
     private static final int ENGINE_WORKERS = 4;
     private static final int ENGINE_QUEUE_CAPACITY = 16;
+    private static final int DIAGNOSTIC_CAPACITY = 128;
+
+    public enum DiagnosticType {
+        CACHE_HIT,
+        CACHE_INVALIDATED,
+        BACKEND_STARTED,
+        BACKEND_SUCCEEDED,
+        BACKEND_FAILED,
+        BACKEND_CANCELLED
+    }
+
+    /** Immutable, privacy-safe event. No request IDs, URLs, queries or credentials. */
+    public static final class DiagnosticEvent {
+        public final long sequence;
+        public final long timestampMs;
+        public final DiagnosticType type;
+        public final String backend;
+        public final Kind kind;
+        public final long durationMs;
+
+        private DiagnosticEvent(long sequence, long timestampMs,
+                DiagnosticType type, String backend, Kind kind, long durationMs) {
+            this.sequence = sequence;
+            this.timestampMs = timestampMs;
+            this.type = type;
+            this.backend = backend;
+            this.kind = kind;
+            this.durationMs = durationMs;
+        }
+    }
+
+    /** Read-only health snapshot; it does not expose the mutable breaker. */
+    public static final class BackendHealthSnapshot {
+        public final String backend;
+        public final int failures;
+        public final boolean available;
+        public final double latencyMs;
+        public final long openUntilMs;
+
+        private BackendHealthSnapshot(String backend, int failures,
+                boolean available, double latencyMs, long openUntilMs) {
+            this.backend = backend;
+            this.failures = failures;
+            this.available = available;
+            this.latencyMs = latencyMs;
+            this.openUntilMs = openUntilMs;
+        }
+    }
     private static final long DEFAULT_TTL_MS = 10 * 60_000, EXPIRY_MARGIN_MS = 5 * 60_000;
     private static final Pattern EXPIRE = Pattern.compile("[?&/]expire[=/](\\d{9,11})");
 
@@ -50,11 +99,14 @@ public final class SrotEngine implements AutoCloseable {
         final Backend backend;
         final Future<T> future;
         final AtomicBoolean running;
+        final AtomicBoolean cancelled;
 
-        Attempt(Backend backend, Future<T> future, AtomicBoolean running) {
+        Attempt(Backend backend, Future<T> future, AtomicBoolean running,
+                AtomicBoolean cancelled) {
             this.backend = backend;
             this.future = future;
             this.running = running;
+            this.cancelled = cancelled;
         }
     }
 
@@ -62,6 +114,49 @@ public final class SrotEngine implements AutoCloseable {
     private final Map<Backend, Health> health = new LinkedHashMap<>();
     private final long hedgeDelayMs, timeoutMs;
     private final LongSupplier clock;
+    private final Object diagnosticsLock = new Object();
+    private final ArrayDeque<DiagnosticEvent> diagnosticEvents = new ArrayDeque<>();
+    private long diagnosticSequence;
+
+    private void record(DiagnosticType type, Backend backend, Kind kind, long durationMs) {
+        // Diagnostics are strictly best-effort and must never affect playback.
+        try {
+            String backendName = backend == null ? "" : backend.name();
+            synchronized (diagnosticsLock) {
+                DiagnosticEvent event = new DiagnosticEvent(
+                        ++diagnosticSequence,
+                        clock.getAsLong(),
+                        type,
+                        backendName,
+                        kind,
+                        Math.max(0, durationMs));
+                if (diagnosticEvents.size() >= DIAGNOSTIC_CAPACITY) {
+                    diagnosticEvents.removeFirst();
+                }
+                diagnosticEvents.addLast(event);
+            }
+        } catch (RuntimeException ignored) {
+            // A diagnostic failure must not become a backend or playback failure.
+        }
+    }
+    /** Returns an immutable chronological snapshot of the most recent events. */
+    public List<DiagnosticEvent> diagnostics() {
+        synchronized (diagnosticsLock) {
+            return Collections.unmodifiableList(new ArrayList<>(diagnosticEvents));
+        }
+    }
+
+    /** Returns immutable snapshots of current backend health. */
+    public List<BackendHealthSnapshot> backendHealth() {
+        List<BackendHealthSnapshot> result = new ArrayList<>();
+        for (Backend backend : backends) {
+            Health h = health.get(backend);
+            result.add(new BackendHealthSnapshot(
+                    backend.name(), h.failures(), h.available(),
+                    h.latencyMs(), h.openUntil()));
+        }
+        return Collections.unmodifiableList(result);
+    }
     private final ExecutorService pool = new ThreadPoolExecutor(
             ENGINE_WORKERS, ENGINE_WORKERS, 0L, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(ENGINE_QUEUE_CAPACITY),
@@ -145,7 +240,10 @@ public final class SrotEngine implements AutoCloseable {
             Cached hit = cache.get(id);
             long now = clock.getAsLong();
 
-            if (hit != null && now < hit.expiresAt) return hit.value;
+            if (hit != null && now < hit.expiresAt) {
+                record(DiagnosticType.CACHE_HIT, null, null, 0);
+                return hit.value;
+            }
             if (hit != null) cache.remove(id);
 
             flight = inFlight.get(id);
@@ -209,6 +307,7 @@ public final class SrotEngine implements AutoCloseable {
             cache.remove(id);
             // Existing callers may finish their old task, but new callers cannot join it.
             inFlight.remove(id);
+            record(DiagnosticType.CACHE_INVALIDATED, null, null, 0);
         }
     }
 
@@ -252,8 +351,9 @@ public final class SrotEngine implements AutoCloseable {
                         Backend backend = order.get(next++);
                         try {
                             AtomicBoolean running = new AtomicBoolean();
-                            Future<T> future = submit(done, backend, call, running);
-                            started.add(new Attempt<>(backend, future, running));
+                            AtomicBoolean cancelled = new AtomicBoolean();
+                            Future<T> future = submit(done, backend, call, running, cancelled);
+                            started.add(new Attempt<>(backend, future, running, cancelled));
                             pending++;
                         } catch (RejectedExecutionException e) {
                             last = new ResolveException(
@@ -276,8 +376,9 @@ public final class SrotEngine implements AutoCloseable {
                         Backend backend = order.get(next++);
                         try {
                             AtomicBoolean running = new AtomicBoolean();
-                            Future<T> future = submit(done, backend, call, running);
-                            started.add(new Attempt<>(backend, future, running));
+                            AtomicBoolean cancelled = new AtomicBoolean();
+                            Future<T> future = submit(done, backend, call, running, cancelled);
+                            started.add(new Attempt<>(backend, future, running, cancelled));
                             pending++;
                         } catch (RejectedExecutionException e) {
                             last = new ResolveException(
@@ -319,28 +420,46 @@ public final class SrotEngine implements AutoCloseable {
             throw new ResolveException(Kind.TIMEOUT, "Interrupted", e);
         } finally {
             for (Attempt<T> attempt : started) {
+                attempt.cancelled.set(true);
                 attempt.future.cancel(true);
             }
         }
     }
 
     private <T> Future<T> submit(CompletionService<T> done, Backend b,
-            Call<T> call, AtomicBoolean running) {
+            Call<T> call, AtomicBoolean running, AtomicBoolean cancelled) {
         Health h = health.get(b);
         return done.submit(() -> {
             running.set(true);
             long start = System.nanoTime();
+            record(DiagnosticType.BACKEND_STARTED, b, null, 0);
             try {
                 T out = call.on(b);
-                h.success(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start));
+                long tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                if (cancelled.get()) {
+                    record(DiagnosticType.BACKEND_CANCELLED, b, null, tookMs);
+                } else {
+                    h.success(tookMs);
+                    record(DiagnosticType.BACKEND_SUCCEEDED, b, null, tookMs);
+                }
                 return out;
             } catch (ResolveException e) {
-                // A cancelled loser of the race, or an unavailable track, says nothing about health.
-                if (!Thread.currentThread().isInterrupted()
-                        && e.kind != Kind.UNAVAILABLE && e.kind != Kind.BAD_INPUT) h.failure();
+                long tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                boolean wasCancelled = cancelled.get();
+                record(wasCancelled ? DiagnosticType.BACKEND_CANCELLED
+                        : DiagnosticType.BACKEND_FAILED, b, e.kind, tookMs);
+                // Cancelled hedge losers and unavailable tracks do not penalize backend health.
+                if (!wasCancelled && e.kind != Kind.UNAVAILABLE
+                        && e.kind != Kind.BAD_INPUT) h.failure();
                 throw e;
             } catch (RuntimeException | LinkageError e) {
-                h.failure();
+                long tookMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+                if (cancelled.get()) {
+                    record(DiagnosticType.BACKEND_CANCELLED, b, Kind.BROKEN, tookMs);
+                } else {
+                    h.failure();
+                    record(DiagnosticType.BACKEND_FAILED, b, Kind.BROKEN, tookMs);
+                }
                 throw new ResolveException(Kind.BROKEN, b.name() + " crashed", e);
             }
         });
