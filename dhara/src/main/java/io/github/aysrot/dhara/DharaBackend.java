@@ -173,9 +173,10 @@ public final class DharaBackend implements Backend {
 
             int max = Math.max(1, Math.min(limit, MAX_RESULTS));
             List<PlaylistRef> out = new ArrayList<>();
+            Set<String> seenPlaylistIds = new HashSet<>();
             ChannelTabInfo page = ChannelTabInfo.getInfo(ServiceList.YouTube, playlistsTab);
 
-            appendPlaylists(out, page.getRelatedItems(), max);
+            appendPlaylists(out, page.getRelatedItems(), max, seenPlaylistIds);
             org.schabi.newpipe.extractor.Page next = page.getNextPage();
 
             int continuationPages = 0;
@@ -185,7 +186,7 @@ public final class DharaBackend implements Backend {
                     && seenContinuations.add(continuationKey(next))) {
                 InfoItemsPage<InfoItem> more =
                         ChannelTabInfo.getMoreItems(ServiceList.YouTube, playlistsTab, next);
-                appendPlaylists(out, more.getItems(), max);
+                appendPlaylists(out, more.getItems(), max, seenPlaylistIds);
                 next = more.getNextPage();
                 continuationPages++;
             }
@@ -198,7 +199,7 @@ public final class DharaBackend implements Backend {
     }
 
     private static void appendPlaylists(List<PlaylistRef> out,
-            List<InfoItem> items, int max) {
+            List<InfoItem> items, int max, Set<String> seenIds) {
         for (InfoItem item : items) {
             if (out.size() >= max) break;
             if (!(item instanceof PlaylistInfoItem)) continue;
@@ -211,14 +212,7 @@ public final class DharaBackend implements Backend {
             if (!match.find()) continue;
 
             String id = match.group(1);
-            boolean duplicate = false;
-            for (PlaylistRef existing : out) {
-                if (existing.id.equals(id)) {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (!duplicate) {
+            if (seenIds.add(id)) {
                 out.add(new PlaylistRef(id, playlist.getName(),
                         playlist.getStreamCount()));
             }
@@ -234,7 +228,8 @@ public final class DharaBackend implements Backend {
             PlaylistInfo page = PlaylistInfo.getInfo(ServiceList.YouTube, url);
 
             List<Track> out = new ArrayList<>();
-            appendPlaylistTracks(out, page.getRelatedItems(), max);
+            Set<String> seenTrackIds = new HashSet<>();
+            appendPlaylistTracks(out, page.getRelatedItems(), max, seenTrackIds);
             org.schabi.newpipe.extractor.Page next = page.getNextPage();
 
             int continuationPages = 0;
@@ -244,7 +239,7 @@ public final class DharaBackend implements Backend {
                     && seenContinuations.add(continuationKey(next))) {
                 InfoItemsPage<StreamInfoItem> more =
                         PlaylistInfo.getMoreItems(ServiceList.YouTube, url, next);
-                appendPlaylistTracks(out, more.getItems(), max);
+                appendPlaylistTracks(out, more.getItems(), max, seenTrackIds);
                 next = more.getNextPage();
                 continuationPages++;
             }
@@ -255,16 +250,17 @@ public final class DharaBackend implements Backend {
     }
 
     private static void appendPlaylistTracks(List<Track> out,
-            List<StreamInfoItem> items, int max) {
+            List<StreamInfoItem> items, int max, Set<String> seenIds) {
         for (StreamInfoItem stream : items) {
             if (out.size() >= max) break;
             try {
-                out.add(new Track(VideoId.parse(stream.getUrl()),
-                        stream.getName(), stream.getUploaderName(),
+                String id = VideoId.parse(stream.getUrl());
+                Track track = new Track(id, stream.getName(), stream.getUploaderName(),
                         stream.getDuration(), stream.getViewCount(),
                         uploadDate(stream.getUploadDate(),
                                 stream.getTextualUploadDate()),
-                        channelId(stream.getUploaderUrl())));
+                        channelId(stream.getUploaderUrl()));
+                if (seenIds.add(id)) out.add(track);
             } catch (ResolveException | RuntimeException skip) {
                 // Skip malformed or non-video playlist entries.
             }
