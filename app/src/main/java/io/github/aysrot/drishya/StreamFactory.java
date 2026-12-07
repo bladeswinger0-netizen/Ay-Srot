@@ -7,6 +7,7 @@ import android.os.Bundle;
 
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider;
@@ -21,6 +22,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** Plays one stream, or joins a silent video stream with its audio stream. */
+@UnstableApi
 final class StreamFactory implements MediaSource.Factory {
     private DrmSessionManagerProvider drmSessionManagerProvider;
     private LoadErrorHandlingPolicy loadErrorHandlingPolicy;

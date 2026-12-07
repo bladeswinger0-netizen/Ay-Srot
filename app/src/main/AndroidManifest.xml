@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-3.0-or-later; Copyright © 2026 A² presents. Part of AY+ Srot (स्रोत). -->
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -9,12 +10,16 @@
     <application
         android:name=".App"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        tools:targetApi="33"
         android:icon="@drawable/icon"
         android:label="AY+ Srot"
         android:networkSecurityConfig="@xml/network"
         android:enableOnBackInvokedCallback="false"
         android:theme="@style/Srot">
+        <!-- PiP is deliberately user-triggered through the in-app Pop out action. -->
         <activity
+            tools:ignore="PictureInPictureIssue"
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
@@ -25,7 +30,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Export is required for Android system MediaSession controllers. -->
         <service
+            tools:ignore="ExportedService"
             android:name=".PlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback">

@@ -42,6 +42,7 @@ import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.common.util.UnstableApi;
 
 import com.google.common.util.concurrent.ListenableFuture;
 
@@ -65,6 +66,7 @@ import io.github.aysrot.core.SrotEngine;
 import io.github.aysrot.core.Track;
 import io.github.aysrot.core.VideoSource;
 
+@UnstableApi
 public final class MainActivity extends Activity {
     private static final int GOLD = Color.rgb(210, 184, 126), DIM = Color.rgb(153, 148, 139),
             TEXT = Color.rgb(244, 240, 231), CARD = Color.rgb(18, 17, 19), LINE = Color.rgb(54, 48, 39);
@@ -430,7 +432,7 @@ public final class MainActivity extends Activity {
         playerStage.addView(playerView, new FrameLayout.LayoutParams(-1, -1));
         // The one settings gear is the player's own, in its bottom bar beside full screen.
         // Its click opens our menu (quality, speed, autoplay) instead of the stock one.
-        int gearId = getResources().getIdentifier("exo_settings", "id", getPackageName());
+        int gearId = androidx.media3.ui.R.id.exo_settings;
         View gear = gearId == 0 ? null : playerView.findViewById(gearId);
         if (gear != null) {
             gear.setVisibility(View.VISIBLE);
@@ -628,8 +630,8 @@ public final class MainActivity extends Activity {
         String[] topics = {"Music", "Gaming", "News", "Sports", "Education", "Entertainment",
                 "Technology", "Travel", "Science", "Comedy", "Podcasts", "Devotional"};
         List<Row> out = new ArrayList<>();
-        for (String topic : topics) out.add(new Row(topic, "Explore " + topic.toLowerCase() + " videos", null,
-                () -> search(topic, topic.toUpperCase(), "Explore results"), null));
+        for (String topic : topics) out.add(new Row(topic, "Explore " + topic.toLowerCase(Locale.ROOT) + " videos", null,
+                () -> search(topic, topic.toUpperCase(Locale.ROOT), "Explore results"), null));
         show("EXPLORE", out, "");
     }
 
@@ -1147,19 +1149,19 @@ public final class MainActivity extends Activity {
         content.addView(advanced);
         content.addView(token);
         android.widget.CheckBox autoplay = new android.widget.CheckBox(this);
-        autoplay.setText("Autoplay next video");
+        autoplay.setText(R.string.autoplay_next_video);
         autoplay.setTextColor(TEXT);
         autoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
         autoplay.setChecked(library.autoplay());
         content.addView(autoplay);
-        TextView quality = text("Default quality · " + qualityLabel(library.maxHeight()), 14, GOLD);
+        TextView quality = text(getString(R.string.default_quality, qualityLabel(library.maxHeight())), 14, GOLD);
         quality.setPadding(0, dp(12), 0, dp(8));
         quality.setOnClickListener(v -> {
             String[] choices = {"Auto · Highest available", "2160p", "1440p", "1080p", "720p", "480p", "360p", "240p", "144p", "Audio only"};
             int[] heights = {-1, 2160, 1440, 1080, 720, 480, 360, 240, 144, 0};
             new AlertDialog.Builder(this).setTitle("Default playback quality").setItems(choices, (dialog, which) -> {
                 library.maxHeight(heights[which]);
-                quality.setText("Default quality · " + qualityLabel(heights[which]));
+                quality.setText(getString(R.string.default_quality, qualityLabel(heights[which])));
             }).show();
         });
         content.addView(quality);
