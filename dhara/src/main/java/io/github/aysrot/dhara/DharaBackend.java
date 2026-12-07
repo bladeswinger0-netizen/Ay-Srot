@@ -190,6 +190,10 @@ public final class DharaBackend implements Backend {
                 next = more.getNextPage();
                 continuationPages++;
             }
+            if (next != null && out.size() < max) {
+                throw new ResolveException(Kind.BROKEN,
+                        "Channel playlist pagination stopped before completion");
+            }
             return out;
         } catch (ResolveException e) {
             throw e;
@@ -242,6 +246,10 @@ public final class DharaBackend implements Backend {
                 appendPlaylistTracks(out, more.getItems(), max, seenTrackIds);
                 next = more.getNextPage();
                 continuationPages++;
+            }
+            if (next != null && out.size() < max) {
+                throw new ResolveException(Kind.BROKEN,
+                        "Playlist pagination stopped before completion");
             }
             return out;
         } catch (IOException | ExtractionException e) {
