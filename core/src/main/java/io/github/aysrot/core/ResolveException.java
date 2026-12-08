@@ -7,6 +7,8 @@ public class ResolveException extends Exception {
     public enum Kind {
         /** The track itself is private, removed or restricted. Not the backend's fault. */
         UNAVAILABLE,
+        /** This backend does not implement the requested operation. */
+        UNSUPPORTED,
         /** The service refused us (rate limit, bot check). */
         BLOCKED,
         NETWORK,

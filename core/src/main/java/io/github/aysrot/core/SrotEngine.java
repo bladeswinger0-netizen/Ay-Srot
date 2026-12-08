@@ -450,6 +450,7 @@ public final class SrotEngine implements AutoCloseable {
                         : DiagnosticType.BACKEND_FAILED, b, e.kind, tookMs);
                 // Cancelled hedge losers and unavailable tracks do not penalize backend health.
                 if (!wasCancelled && e.kind != Kind.UNAVAILABLE
+                        && e.kind != Kind.UNSUPPORTED
                         && e.kind != Kind.BAD_INPUT) h.failure();
                 throw e;
             } catch (RuntimeException | LinkageError e) {

@@ -15,14 +15,14 @@ public interface Backend {
 
     /** A channel's own uploads. Backends that cannot do this fail, and the next one is tried. */
     default List<Track> channelVideos(String channelId, int limit) throws ResolveException {
-        throw new ResolveException(ResolveException.Kind.BROKEN, name() + " has no channel pages");
+        throw new ResolveException(ResolveException.Kind.UNSUPPORTED, name() + " has no channel pages");
     }
 
     default List<PlaylistRef> channelPlaylists(String channelId, int limit) throws ResolveException {
-        throw new ResolveException(ResolveException.Kind.BROKEN, name() + " has no channel playlists");
+        throw new ResolveException(ResolveException.Kind.UNSUPPORTED, name() + " has no channel playlists");
     }
 
     default List<Track> playlistVideos(String playlistId, int limit) throws ResolveException {
-        throw new ResolveException(ResolveException.Kind.BROKEN, name() + " has no playlists");
+        throw new ResolveException(ResolveException.Kind.UNSUPPORTED, name() + " has no playlists");
     }
 }

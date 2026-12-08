@@ -223,6 +223,62 @@ public final class CoreTest {
             saturatedEngine.close();
         }
 
+        // Unsupported optional operations must be typed distinctly and fail over.
+        Backend unsupportedBackend = new Backend() {
+            public String name() { return "unsupported"; }
+            public List<Track> search(String query, int limit) {
+                return Collections.emptyList();
+            }
+            public Resolved resolve(String requestedId) throws ResolveException {
+                throw new ResolveException(Kind.UNAVAILABLE, "unused");
+            }
+        };
+
+        boolean noChannelPages = false;
+        try {
+            unsupportedBackend.channelVideos("channel", 5);
+        } catch (ResolveException e) {
+            noChannelPages = e.kind == Kind.UNSUPPORTED;
+        }
+        check(noChannelPages, "missing channel videos are unsupported");
+
+        boolean noChannelPlaylists = false;
+        try {
+            unsupportedBackend.channelPlaylists("channel", 5);
+        } catch (ResolveException e) {
+            noChannelPlaylists = e.kind == Kind.UNSUPPORTED;
+        }
+        check(noChannelPlaylists, "missing channel playlists are unsupported");
+
+        boolean noPlaylistVideos = false;
+        try {
+            unsupportedBackend.playlistVideos("playlist", 5);
+        } catch (ResolveException e) {
+            noPlaylistVideos = e.kind == Kind.UNSUPPORTED;
+        }
+        check(noPlaylistVideos, "missing playlist videos are unsupported");
+
+        Backend channelFallback = new Backend() {
+            public String name() { return "channel-fallback"; }
+            public List<Track> search(String query, int limit) {
+                return Collections.emptyList();
+            }
+            public Resolved resolve(String requestedId) throws ResolveException {
+                throw new ResolveException(Kind.UNAVAILABLE, "unused");
+            }
+            public List<Track> channelVideos(String channelId, int limit) {
+                return Collections.singletonList(
+                        new Track("abcdefghijk", "fallback", "", 1));
+            }
+        };
+
+        try (SrotEngine e = new SrotEngine(
+                Arrays.asList(unsupportedBackend, channelFallback))) {
+            List<Track> result = e.channelVideos("channel", 5);
+            check(result.size() == 1 && result.get(0).title.equals("fallback"),
+                    "unsupported channel operation falls back to another backend");
+        }
+
         AtomicLong now = new AtomicLong(1_800_000_000_000L);
         String id = "abcdefghijk";
 
@@ -450,7 +506,7 @@ public final class CoreTest {
         check(Ids.playlist("PLabcdefghij").equals("PLabcdefghij"), "playlist id ok");
         try (SrotEngine e = new SrotEngine(Collections.<Backend>singletonList(new Fake("plain")))) {
             boolean unsupported = false;
-            try { e.channelVideos(cid, 5); } catch (ResolveException ex) { unsupported = ex.kind == Kind.BROKEN; }
+            try { e.channelVideos(cid, 5); } catch (ResolveException ex) { unsupported = ex.kind == Kind.UNSUPPORTED; }
             check(unsupported, "backend without channel pages fails cleanly");
             boolean bad = false;
             try { e.playlistVideos("x", 5); } catch (ResolveException ex) { bad = ex.kind == Kind.BAD_INPUT; }

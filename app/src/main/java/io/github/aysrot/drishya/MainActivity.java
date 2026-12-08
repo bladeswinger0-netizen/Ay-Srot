@@ -1366,6 +1366,7 @@ public final class MainActivity extends Activity {
     private static String message(ResolveException e) {
         switch (e.kind) {
             case UNAVAILABLE: return "This video is not available.";
+            case UNSUPPORTED: return "This feature is not supported by this source.";
             case BLOCKED: return "The online service refused the request. Try again later.";
             case NETWORK: return "No connection to the online service.";
             case TIMEOUT: return "The online service took too long.";
