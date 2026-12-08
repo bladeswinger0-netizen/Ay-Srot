@@ -645,6 +645,43 @@ public final class CoreTest {
             try { new SetuBackend(url, "wrong").search("x", 1); check(false, "auth"); }
             catch (ResolveException e) { check(e.kind == Kind.BLOCKED, "auth kind"); }
         }
+        // Smart Mix ranking is relevant, stable, deduplicated and repeat-safe.
+        Track playing = new Track(
+                "currenttrack01", "Midnight City", "M83", 240,
+                -1, "", "UC1234567890123456789012");
+        Track sameArtist = new Track(
+                "sameartist001", "Wait", "M83", 220);
+        Track titleMatch = new Track(
+                "titlematch001", "Midnight City live", "Unknown Artist", 200);
+        Track unrelated = new Track(
+                "unrelated001", "Cooking tutorial", "Kitchen Channel", 600);
+        Track sameArtistDuplicate = new Track(
+                "sameartist001", "Duplicate", "M83", 100);
+        Track alreadyPlayed = new Track(
+                "playedtrack01", "Outro", "M83", 180);
+
+        List<Track> ranked = RecommendationRanker.rank(
+                playing,
+                Arrays.asList(
+                        unrelated, titleMatch, sameArtist, sameArtistDuplicate,
+                        playing, alreadyPlayed),
+                Collections.singletonList("playedtrack01"));
+
+        check(ranked.size() == 2, "ranker removes current, played and duplicate IDs");
+        check(ranked.get(0).id.equals("sameartist001"),
+                "artist relevance outranks unrelated discovery results");
+        check(ranked.get(1).id.equals("titlematch001"),
+                "title overlap contributes to recommendation relevance");
+
+        List<Track> tied = RecommendationRanker.rank(
+                null,
+                Arrays.asList(unrelated, new Track("anothertrack01", "Different", "Artist", 100)),
+                null);
+        check(tied.size() == 2 && tied.get(0).id.equals("unrelated001"),
+                "equal recommendation scores preserve discovery order");
+
+        check(RecommendationRanker.rank(playing, null, null).isEmpty(),
+                "ranker safely handles null candidate lists");
         System.out.println("PASS " + checks + " checks" + (url != null ? " (with live Setu bridge)" : ""));
     }
 }

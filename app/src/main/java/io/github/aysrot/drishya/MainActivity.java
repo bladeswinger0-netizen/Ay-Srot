@@ -204,7 +204,7 @@ public final class MainActivity extends Activity {
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_ENDED
-                && (library.autoplay() || (musicSession && library.smartAutoplay()))) next();
+                    && (musicSession ? library.smartAutoplay() : library.autoplay())) next();
         }
 
         @Override public void onIsPlayingChanged(boolean playing) {
@@ -1296,7 +1296,9 @@ public final class MainActivity extends Activity {
 
     private void addSmartTracks(List<Track> candidates) {
         if (candidates == null) return;
-        for (Track candidate : candidates) {
+        List<Track> ranked = io.github.aysrot.core.RecommendationRanker.rank(
+                current == null ? null : current.track, candidates, played);
+        for (Track candidate : ranked) {
             if (smartQueue.size() >= 20) break;
             if (candidate == null || candidate.id == null || candidate.id.isEmpty()
                     || (current != null && candidate.id.equals(current.track.id))
@@ -1396,8 +1398,11 @@ public final class MainActivity extends Activity {
             }
         }
 
-        if (pick == null && library.autoplay()) {
-            for (Track t : related) {
+        if (pick == null
+                && (musicSession ? library.smartAutoplay() : library.autoplay())) {
+            List<Track> rankedRelated = io.github.aysrot.core.RecommendationRanker.rank(
+                    current == null ? null : current.track, related, played);
+            for (Track t : rankedRelated) {
                 if (t.id != null && !played.contains(t.id)
                         && (current == null || !t.id.equals(current.track.id))) {
                     pick = t;
