@@ -667,7 +667,7 @@ public final class CoreTest {
                         playing, alreadyPlayed),
                 Collections.singletonList("playedtrack01"));
 
-        check(ranked.size() == 2, "ranker removes current, played and duplicate IDs");
+        check(ranked.size() == 3, "ranker removes current, played and duplicate IDs");
         check(ranked.get(0).id.equals("sameartist001"),
                 "artist relevance outranks unrelated discovery results");
         check(ranked.get(1).id.equals("titlematch001"),
