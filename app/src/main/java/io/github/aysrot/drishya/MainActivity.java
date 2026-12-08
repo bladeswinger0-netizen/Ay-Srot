@@ -1048,21 +1048,45 @@ public final class MainActivity extends Activity {
                         if (browsing == listRequest) status("");
                     });
 
-                    List<Track> more = Collections.emptyList();
+                    List<Track> more = new ArrayList<>();
+                    String relatedQuery = (found.track.title + " " + found.track.artist).trim();
+
                     try {
-                        String relatedQuery = (found.track.title + " " + found.track.artist).trim();
-                        more = engine.search(relatedQuery, 20);
-                        if (more.isEmpty() && !found.track.artist.isEmpty()) {
-                            more = engine.search(found.track.title, 20);
-                        }
+                        List<Track> initial = engine.search(relatedQuery, 20);
+                        if (initial != null) more.addAll(initial);
                     } catch (ResolveException ignored) {
                         // A recommendation failure must never interrupt successful playback.
+                    }
+
+                    if (more.isEmpty() && !found.track.artist.isEmpty()) {
+                        try {
+                            List<Track> fallback = engine.search(found.track.title, 20);
+                            if (fallback != null) more.addAll(fallback);
+                        } catch (ResolveException ignored) {
+                            // Keep playback independent from recommendation discovery.
+                        }
+                    }
+
+                    if (more.size() < 8) {
+                        try {
+                            String discoveryQuery =
+                                    (found.track.title + " " + found.track.artist + " similar songs").trim();
+                            List<Track> supplemental = engine.search(discoveryQuery, 20);
+                            if (supplemental != null) {
+                                for (Track candidate : supplemental) {
+                                    if (more.size() >= 20) break;
+                                    if (candidate != null) more.add(candidate);
+                                }
+                            }
+                        } catch (ResolveException ignored) {
+                            // Supplementary discovery is optional.
+                        }
                     }
 
                     List<Track> others = new ArrayList<>();
                     List<String> seen = new ArrayList<>();
                     for (Track candidate : more) {
-                        if (candidate.id == null || candidate.id.isEmpty()
+                        if (candidate == null || candidate.id == null || candidate.id.isEmpty()
                                 || candidate.id.equals(found.track.id) || seen.contains(candidate.id)) continue;
                         seen.add(candidate.id);
                         others.add(candidate);
