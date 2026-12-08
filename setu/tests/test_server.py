@@ -120,6 +120,29 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 403)
         caught.exception.close()
 
+    def test_host_validation_accepts_only_valid_loopback_hosts(self):
+        for host in ("127.0.0.1", "127.0.0.1:8765", "localhost", "localhost:8765"):
+            req = urllib.request.Request(self.base + "/", headers={"Host": host})
+            with urllib.request.urlopen(req) as response:
+                self.assertEqual(response.status, 200, host)
+
+        invalid_hosts = (
+            "evil.test",
+            "127.0.0.1.evil.test",
+            "127.0.0.1:bad",
+            "127.0.0.1:99999",
+            "127.0.0.1:",
+            "user@127.0.0.1",
+            "[::1]",
+            "127.0.0.1/path",
+        )
+        for host in invalid_hosts:
+            req = urllib.request.Request(self.base + "/", headers={"Host": host})
+            with self.assertRaises(urllib.error.HTTPError, msg=host) as caught:
+                urllib.request.urlopen(req)
+            self.assertEqual(caught.exception.code, 403, host)
+            caught.exception.close()
+
     def test_repeat_requests_are_cached_unless_fresh(self):
         server._cache.clear()
         calls = []

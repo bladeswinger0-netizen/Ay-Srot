@@ -282,7 +282,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         # Refusing other host names blocks DNS-rebinding pages from reaching this service.
-        if (self.headers.get("Host") or "").rsplit(":", 1)[0] not in ("127.0.0.1", "localhost"):
+        raw_host = self.headers.get("Host") or ""
+        try:
+            parsed_host = urlsplit("//" + raw_host)
+            port = parsed_host.port
+            valid_host = (
+                parsed_host.hostname in ("127.0.0.1", "localhost")
+                and parsed_host.username is None
+                and parsed_host.password is None
+                and not parsed_host.path
+                and not parsed_host.query
+                and not parsed_host.fragment
+                and not parsed_host.netloc.endswith(":")
+                and (port is None or 1 <= port <= 65535)
+                and parsed_host.netloc == raw_host
+            )
+        except ValueError:
+            valid_host = False
+
+        if not valid_host:
             return self.reply(403, error="BLOCKED")
         url = urlsplit(self.path)
         if url.path in PAGES:  # the app shell holds no secrets
