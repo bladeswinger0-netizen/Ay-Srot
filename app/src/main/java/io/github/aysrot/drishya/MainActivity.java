@@ -81,7 +81,20 @@ public final class MainActivity extends Activity {
     private List<Track> related = new ArrayList<>();
     private final List<Track> smartQueue = new ArrayList<>();
     private boolean musicSession;
+    private int smartDiscoveryGeneration;
+    private int smartRefillAttempts;
+    private boolean smartDiscoveryInFlight;
     private Library library;
+
+    private final Runnable smartRefillTick = new Runnable() {
+        @Override public void run() {
+            if (destroyed || player == null || !player.isPlaying()
+                    || !musicSession || library == null || !library.smartAutoplay()
+                    || current == null) return;
+            if (smartQueue.size() <= 5) replenishSmartQueue();
+            main.postDelayed(this, 15_000L);
+        }
+    };
 
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController player;
@@ -195,9 +208,15 @@ public final class MainActivity extends Activity {
         }
 
         @Override public void onIsPlayingChanged(boolean playing) {
-            if (!playing) remember();
-            if (playing) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if (!playing) {
+                remember();
+                main.removeCallbacks(smartRefillTick);
+            } else {
+                getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                main.removeCallbacks(smartRefillTick);
+                main.postDelayed(smartRefillTick, 15_000L);
+            }
+            if (!playing) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         }
 
         // Online links expire; fetch fresh ones once and carry on from the same moment.
@@ -297,6 +316,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         library = new Library(this);
+        played.addAll(library.recentMusicIds());
         queue.addAll(library.queueTracks());
         if (queue.size() > 200) {
             while (queue.size() > 200) queue.remove(queue.size() - 1);
@@ -1009,20 +1029,33 @@ public final class MainActivity extends Activity {
 
     // ---- playback ----
 
+    private void rememberCurrentMusicTrack() {
+        if (!musicSession || current == null || current.track.id == null
+                || current.track.id.isEmpty()) return;
+        String id = current.track.id;
+        played.remove(id);
+        played.add(0, id);
+        while (played.size() > 100) played.remove(played.size() - 1);
+        library.rememberMusicTrack(id);
+    }
+
     private void open(Track t) { open(t, false, false); }
 
     private void open(Track t, boolean music) { open(t, music, false); }
 
     private void open(Track t, boolean music, boolean automatic) {
+        rememberCurrentMusicTrack();
+        main.removeCallbacks(smartRefillTick);
+        ++smartDiscoveryGeneration;
+        smartDiscoveryInFlight = false;
+        smartRefillAttempts = 0;
         musicSession = music;
         if (!automatic) smartQueue.clear();
         remember();
         int mine = ++playRequest;
         int browsing = ++listRequest;
-        if (current != null && current.track.id != null && !played.contains(current.track.id)) {
-            played.add(current.track.id);
-            while (played.size() > 100) played.remove(0);
-        }
+        final List<String> recentMusicSnapshot = music
+                ? new ArrayList<>(played) : Collections.emptyList();
         current = null;
         retried = false;
         captionIndex = -1;
@@ -1042,6 +1075,7 @@ public final class MainActivity extends Activity {
                         current = found;
                         nowTitle.setText(found.track.title);
                         showMeta(found.track, t);
+                        if (musicSession) rememberCurrentMusicTrack();
                         library.watched(found.track);
                         labels();
                         play(library.position(found.track.id));
@@ -1058,7 +1092,8 @@ public final class MainActivity extends Activity {
                         // A recommendation failure must never interrupt successful playback.
                     }
 
-                    if (more.isEmpty() && !found.track.artist.isEmpty()) {
+                    if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) < 8
+                            && !found.track.artist.isEmpty()) {
                         try {
                             List<Track> fallback = engine.search(found.track.title, 20);
                             if (fallback != null) more.addAll(fallback);
@@ -1067,7 +1102,7 @@ public final class MainActivity extends Activity {
                         }
                     }
 
-                    if (more.size() < 8) {
+                    if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) < 8) {
                         try {
                             String discoveryQuery =
                                     (found.track.title + " " + found.track.artist + " similar songs").trim();
@@ -1080,6 +1115,21 @@ public final class MainActivity extends Activity {
                             }
                         } catch (ResolveException ignored) {
                             // Supplementary discovery is optional.
+                        }
+                    }
+
+                    if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) < 4) {
+                        try {
+                            String alternateQuery = (found.track.title + " related songs").trim();
+                            List<Track> alternate = engine.search(alternateQuery, 20);
+                            if (alternate != null) {
+                                for (Track candidate : alternate) {
+                                    if (more.size() >= 40) break;
+                                    if (candidate != null) more.add(candidate);
+                                }
+                            }
+                        } catch (ResolveException ignored) {
+                            // Last-chance discovery must never interrupt playback.
                         }
                     }
 
@@ -1153,6 +1203,97 @@ public final class MainActivity extends Activity {
         // Current quality is shown in the in-player settings menu, not in the action row.
     }
 
+    private int freshRecommendationCount(List<Track> candidates, String currentId,
+                                         List<String> excludedIds) {
+        if (candidates == null) return 0;
+        List<String> seen = new ArrayList<>();
+        if (excludedIds != null) seen.addAll(excludedIds);
+        if (currentId != null) seen.add(currentId);
+        int count = 0;
+        for (Track candidate : candidates) {
+            if (candidate == null || candidate.id == null || candidate.id.isEmpty()
+                    || seen.contains(candidate.id)) continue;
+            seen.add(candidate.id);
+            count++;
+        }
+        return count;
+    }
+
+    private void replenishSmartQueue() {
+        if (destroyed || !musicSession || library == null || !library.smartAutoplay()
+                || current == null || smartQueue.size() > 5
+                || smartDiscoveryInFlight || smartRefillAttempts >= 2) return;
+
+        final int generation = smartDiscoveryGeneration;
+        final int playbackRequest = playRequest;
+        final String trackId = current.track.id;
+        final String title = current.track.title;
+        final String artist = current.track.artist;
+        final List<String> recentSnapshot = new ArrayList<>(played);
+        smartDiscoveryInFlight = true;
+        smartRefillAttempts++;
+
+        try {
+            browseWork.execute(() -> {
+                List<Track> discovered = new ArrayList<>();
+                try (SrotEngine.Lease lease = app().acquireEngine()) {
+                    SrotEngine engine = lease.engine();
+                    String queryText = (title + " " + artist + " similar songs").trim();
+                    List<Track> first = engine.search(queryText, 20);
+                    if (first != null) discovered.addAll(first);
+
+                    List<String> seen = new ArrayList<>(recentSnapshot);
+                    seen.add(trackId);
+                    List<Track> fresh = new ArrayList<>();
+                    for (Track candidate : discovered) {
+                        if (candidate == null || candidate.id == null || candidate.id.isEmpty()
+                                || seen.contains(candidate.id)) continue;
+                        seen.add(candidate.id);
+                        fresh.add(candidate);
+                    }
+
+                    if (fresh.size() < 8) {
+                        String fallbackQuery = !artist.isEmpty()
+                                ? artist + " songs" : title + " songs";
+                        List<Track> fallback = engine.search(fallbackQuery, 20);
+                        if (fallback != null) {
+                            for (Track candidate : fallback) {
+                                if (candidate == null || candidate.id == null
+                                        || candidate.id.isEmpty() || seen.contains(candidate.id)) continue;
+                                seen.add(candidate.id);
+                                fresh.add(candidate);
+                                if (fresh.size() >= 20) break;
+                            }
+                        }
+                    }
+                    discovered = fresh;
+                } catch (ResolveException | RuntimeException ignored) {
+                    // Refill is optional; current playback must continue uninterrupted.
+                }
+
+                final List<Track> results = discovered;
+                main.post(() -> {
+                    if (generation != smartDiscoveryGeneration) return;
+                    smartDiscoveryInFlight = false;
+                    if (destroyed || playbackRequest != playRequest || current == null
+                            || !trackId.equals(current.track.id) || !musicSession
+                            || !library.smartAutoplay()) return;
+                    for (Track candidate : results) {
+                        if (candidate == null || candidate.id == null || candidate.id.isEmpty()) continue;
+                        boolean exists = false;
+                        for (Track item : related) {
+                            if (candidate.id.equals(item.id)) { exists = true; break; }
+                        }
+                        if (!exists && related.size() < 40) related.add(candidate);
+                    }
+                    addSmartTracks(results);
+                });
+            });
+        } catch (RejectedExecutionException ignored) {
+            if (generation == smartDiscoveryGeneration) smartDiscoveryInFlight = false;
+        }
+    }
+
     private void addSmartTracks(List<Track> candidates) {
         if (candidates == null) return;
         for (Track candidate : candidates) {
@@ -1205,7 +1346,7 @@ public final class MainActivity extends Activity {
         saveQueue();
 
         if (pick == null && musicSession && library.smartAutoplay()) {
-            if (smartQueue.isEmpty()) addSmartTracks(related);
+            if (smartQueue.size() <= 5) addSmartTracks(related);
 
             int differentChannelIndex = -1;
             int sameChannelIndex = -1;
@@ -1271,6 +1412,10 @@ public final class MainActivity extends Activity {
     /** Stops playback, clears the loaded media and hides the player. Also cancels a video still loading. */
     private void close() {
         if (fullscreen) setFullscreen(false);
+        main.removeCallbacks(smartRefillTick);
+        ++smartDiscoveryGeneration;
+        smartDiscoveryInFlight = false;
+        rememberCurrentMusicTrack();
         remember();
         ++playRequest;
         current = null;
@@ -1457,8 +1602,17 @@ public final class MainActivity extends Activity {
                         String newToken = token.getText().toString();
                         library.backupToken(newToken);
                         library.autoplay(autoplay.isChecked());
-                        library.smartAutoplay(smartAutoplay.isChecked());
-                        if (!smartAutoplay.isChecked()) smartQueue.clear();
+                        boolean smartEnabled = smartAutoplay.isChecked();
+                        library.smartAutoplay(smartEnabled);
+                        if (smartEnabled) {
+                            if (musicSession && player != null && player.isPlaying()) {
+                                main.removeCallbacks(smartRefillTick);
+                                main.postDelayed(smartRefillTick, 15_000L);
+                            }
+                        } else {
+                            main.removeCallbacks(smartRefillTick);
+                            smartQueue.clear();
+                        }
                         if (!oldToken.equals(newToken)) app().rebuildEngine();
                         labels();
                     } catch (RuntimeException e) {

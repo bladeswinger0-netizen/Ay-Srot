@@ -221,6 +221,27 @@ final class Library {
     void autoplay(boolean on) { prefs.edit().putBoolean("autoplay", on).apply(); }
     boolean smartAutoplay() { return prefs.getBoolean("smart_autoplay", true); }
     void smartAutoplay(boolean on) { prefs.edit().putBoolean("smart_autoplay", on).apply(); }
+
+    List<String> recentMusicIds() {
+        List<String> out = new ArrayList<>();
+        JSONArray a = readArray("recent.music");
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int i = 0; i < a.length() && out.size() < 100; i++) {
+            String id = a.optString(i, "").trim();
+            if (!id.isEmpty() && seen.add(id)) out.add(id);
+        }
+        return out;
+    }
+
+    void rememberMusicTrack(String id) {
+        if (id == null || id.trim().isEmpty()) return;
+        String value = id.trim();
+        List<String> recent = recentMusicIds();
+        recent.remove(value);
+        recent.add(0, value);
+        while (recent.size() > 100) recent.remove(recent.size() - 1);
+        prefs.edit().putString("recent.music", new JSONArray(recent).toString()).apply();
+    }
         String backupToken() {
         return TokenVault.read(prefs);
     }
