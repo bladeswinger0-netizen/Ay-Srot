@@ -1160,33 +1160,101 @@ public final class MainActivity extends Activity {
             if (candidate == null || candidate.id == null || candidate.id.isEmpty()
                     || (current != null && candidate.id.equals(current.track.id))
                     || played.contains(candidate.id)) continue;
+
             boolean duplicate = false;
             for (Track item : smartQueue) {
-                if (candidate.id.equals(item.id)) { duplicate = true; break; }
+                if (candidate.id.equals(item.id)) {
+                    duplicate = true;
+                    break;
+                }
             }
             if (!duplicate) {
                 for (Track item : queue) {
-                    if (candidate.id.equals(item.id)) { duplicate = true; break; }
+                    if (candidate.id.equals(item.id)) {
+                        duplicate = true;
+                        break;
+                    }
                 }
             }
-            if (!duplicate) smartQueue.add(candidate);
+            if (duplicate) continue;
+
+            // Keep at most two recommendations from a known channel.
+            if (!candidate.channelId.isEmpty()) {
+                int channelCount = 0;
+                for (Track item : smartQueue) {
+                    if (candidate.channelId.equals(item.channelId)) channelCount++;
+                }
+                if (channelCount >= 2) continue;
+            }
+
+            smartQueue.add(candidate);
         }
     }
 
     private void next() {
+        // Explicitly queued tracks always take priority.
         Track pick = queue.isEmpty() ? null : queue.remove(0);
-        saveQueue();
-        if (pick == null && musicSession && library.smartAutoplay()) {
-            if (smartQueue.isEmpty()) addSmartTracks(related);
-            while (!smartQueue.isEmpty()) {
-                Track candidate = smartQueue.remove(0);
-                if (candidate.id == null || candidate.id.isEmpty()
-                        || played.contains(candidate.id)
-                        || (current != null && candidate.id.equals(current.track.id))) continue;
-                pick = candidate;
-                break;
+        if (pick != null && pick.id != null) {
+            for (int i = smartQueue.size() - 1; i >= 0; i--) {
+                Track queued = smartQueue.get(i);
+                if (queued != null && pick.id.equals(queued.id)) {
+                    smartQueue.remove(i);
+                }
             }
         }
+        saveQueue();
+
+        if (pick == null && musicSession && library.smartAutoplay()) {
+            if (smartQueue.isEmpty()) addSmartTracks(related);
+
+            int differentChannelIndex = -1;
+            int sameChannelIndex = -1;
+
+            for (int i = 0; i < smartQueue.size();) {
+                Track candidate = smartQueue.get(i);
+
+                boolean invalid = candidate == null || candidate.id == null
+                        || candidate.id.isEmpty()
+                        || played.contains(candidate.id)
+                        || (current != null && candidate.id.equals(current.track.id));
+
+                boolean manuallyQueued = false;
+                if (!invalid) {
+                    for (Track queued : queue) {
+                        if (candidate.id.equals(queued.id)) {
+                            manuallyQueued = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (invalid || manuallyQueued) {
+                    smartQueue.remove(i);
+                    continue;
+                }
+
+                boolean sameChannel = current != null
+                        && !current.track.channelId.isEmpty()
+                        && !candidate.channelId.isEmpty()
+                        && candidate.channelId.equals(current.track.channelId);
+
+                if (sameChannel) {
+                    if (sameChannelIndex < 0) sameChannelIndex = i;
+                } else {
+                    differentChannelIndex = i;
+                    break;
+                }
+                i++;
+            }
+
+            int selectedIndex = differentChannelIndex >= 0
+                    ? differentChannelIndex : sameChannelIndex;
+
+            if (selectedIndex >= 0) {
+                pick = smartQueue.remove(selectedIndex);
+            }
+        }
+
         if (pick == null && library.autoplay()) {
             for (Track t : related) {
                 if (t.id != null && !played.contains(t.id)
@@ -1196,6 +1264,7 @@ public final class MainActivity extends Activity {
                 }
             }
         }
+
         if (pick != null) open(pick, musicSession, true);
     }
 
