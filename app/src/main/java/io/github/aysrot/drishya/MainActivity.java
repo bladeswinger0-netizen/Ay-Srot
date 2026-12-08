@@ -98,6 +98,7 @@ public final class MainActivity extends Activity {
     };
 
     private LinearLayout root, header, watch, actions, tabs;
+    private int selectedTab = 0;
     private PlayerView playerView;
     private FrameLayout playerStage;
     private TextView nowTitle, nowChannel, nowMeta, heading, status;
@@ -107,9 +108,14 @@ public final class MainActivity extends Activity {
 
     private static final class Row {
         final String title, subtitle, thumbId;
+        final int iconRes;
         final Runnable tap, hold;
         Row(String title, String subtitle, String thumbId, Runnable tap, Runnable hold) {
-            this.title = title; this.subtitle = subtitle; this.thumbId = thumbId; this.tap = tap; this.hold = hold;
+            this(title, subtitle, thumbId, 0, tap, hold);
+        }
+        Row(String title, String subtitle, String thumbId, int iconRes, Runnable tap, Runnable hold) {
+            this.title = title; this.subtitle = subtitle; this.thumbId = thumbId;
+            this.iconRes = iconRes; this.tap = tap; this.hold = hold;
         }
     }
 
@@ -141,8 +147,28 @@ public final class MainActivity extends Activity {
             }
             Row row = rows.get(i);
             ImageView image = (ImageView) view.getChildAt(0);
-            image.setVisibility(row.thumbId == null ? View.GONE : View.VISIBLE);
-            if (row.thumbId != null) thumbs.load(row.thumbId, image);
+            if (row.thumbId != null) {
+                image.setVisibility(View.VISIBLE);
+                image.setLayoutParams(new LinearLayout.LayoutParams(dp(132), dp(74)));
+                image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                image.setPadding(0, 0, 0, 0);
+                image.clearColorFilter();
+                image.setImageDrawable(null);
+                image.setContentDescription(row.title);
+                thumbs.load(row.thumbId, image);
+            } else if (row.iconRes != 0) {
+                image.setVisibility(View.VISIBLE);
+                image.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
+                image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                image.setPadding(dp(13), dp(13), dp(13), dp(13));
+                image.setImageResource(row.iconRes);
+                image.setColorFilter(GOLD);
+                image.setContentDescription(row.title);
+            } else {
+                image.setVisibility(View.GONE);
+                image.setImageDrawable(null);
+                image.clearColorFilter();
+            }
             LinearLayout words = (LinearLayout) view.getChildAt(1);
             ((TextView) words.getChildAt(0)).setText(row.title);
             ((TextView) words.getChildAt(1)).setText(row.subtitle);
@@ -449,8 +475,15 @@ public final class MainActivity extends Activity {
             fallback.setOnClickListener(v -> choosePlaybackSettings());
         }
         // X inside the player: stops playback and closes the video. Shown with the player controls.
-        closeButton = text("✕", 20, TEXT);
+        closeButton = text("", 20, TEXT);
         closeButton.setGravity(Gravity.CENTER);
+        android.graphics.drawable.Drawable closeIcon = getDrawable(R.drawable.ic_close);
+        if (closeIcon != null) {
+            closeIcon.setTint(TEXT);
+            closeButton.setCompoundDrawablesWithIntrinsicBounds(closeIcon, null, null, null);
+        }
+        closeButton.setMinWidth(dp(48));
+        closeButton.setMinHeight(dp(48));
         closeButton.setContentDescription("Close video");
         closeButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
         FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END);
@@ -518,20 +551,84 @@ public final class MainActivity extends Activity {
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
 
         tabs = new LinearLayout(this);
-        addTab("Explore", this::explore);
-        addTab("Trending", this::trending);
-        addTab("Library", this::showLibrary);
-        ((TextView) tabs.getChildAt(0)).setTextColor(GOLD);
+        addTab("Explore", R.drawable.ic_compass, this::explore);
+        addTab("Trending", R.drawable.ic_trending, this::trending);
+        addTab("Library", R.drawable.ic_library, this::showLibrary);
+        selectTab(0);
         root.addView(tabs);
         setContentView(root);
     }
 
     private TextView addAction(String label, View.OnClickListener click) {
         TextView chip = chip(label, click);
+        int res = actionIcon(label);
+        if (res != 0) {
+            android.graphics.drawable.Drawable d = getDrawable(res);
+            if (d != null) {
+                d.setTint(GOLD);
+                chip.setCompoundDrawablesWithIntrinsicBounds(d, null, null, null);
+                chip.setCompoundDrawablePadding(dp(6));
+            }
+        }
+        chip.setContentDescription(label);
+        chip.setMinHeight(dp(48));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.setMargins(dp(4), 0, dp(4), 0);
         actions.addView(chip, p);
         return chip;
+    }
+
+    private int actionIcon(String label) {
+        switch (label) {
+            case "Follow": case "Following ✓": return R.drawable.ic_user_add;
+            case "Save": case "Saved ✓": return R.drawable.ic_bookmark;
+            case "Next": return R.drawable.ic_skip;
+            case "Pop out": return R.drawable.ic_external;
+            default: return 0;
+        }
+    }
+
+    private ImageView iconView(int res, String description, int size, int tint) {
+        ImageView image = new ImageView(this);
+        image.setImageResource(res);
+        image.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        image.setColorFilter(tint);
+        image.setContentDescription(description);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        image.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+        return image;
+    }
+
+    private void selectTab(int index) {
+        if (tabs == null || index < 0 || index >= tabs.getChildCount()) return;
+        selectedTab = index;
+        for (int i = 0; i < tabs.getChildCount(); i++) {
+            LinearLayout tab = (LinearLayout) tabs.getChildAt(i);
+            int tint = i == index ? GOLD : DIM;
+            ((ImageView) tab.getChildAt(0)).setColorFilter(tint);
+            ((TextView) tab.getChildAt(1)).setTextColor(tint);
+            tab.setSelected(i == index);
+        }
+    }
+
+    private void addTab(String label, int iconRes, Runnable run) {
+        LinearLayout tab = column();
+        tab.setGravity(Gravity.CENTER);
+        tab.setFocusable(true);
+        tab.setClickable(true);
+        tab.setMinimumHeight(dp(64));
+        tab.setBackgroundResource(android.R.drawable.list_selector_background);
+        tab.setContentDescription(label);
+        tab.addView(iconView(iconRes, label, 22, DIM));
+        TextView caption = text(label, 11, DIM);
+        caption.setGravity(Gravity.CENTER);
+        caption.setPadding(0, dp(3), 0, 0);
+        tab.addView(caption);
+        tab.setOnClickListener(v -> {
+            selectTab(tabs.indexOfChild(tab));
+            run.run();
+        });
+        tabs.addView(tab, new LinearLayout.LayoutParams(0, dp(68), 1));
     }
 
     private void addTab(String label, Runnable run) {
@@ -625,12 +722,31 @@ public final class MainActivity extends Activity {
         search("popular videos India", "POPULAR IN INDIA", "No popular videos found right now. Try again shortly.");
     }
 
+    private int topicIcon(String topic) {
+        switch (topic) {
+            case "Music": return R.drawable.ic_music;
+            case "Gaming": return R.drawable.ic_gamepad;
+            case "News": return R.drawable.ic_news;
+            case "Sports": return R.drawable.ic_trophy;
+            case "Education": return R.drawable.ic_education;
+            case "Entertainment": return R.drawable.ic_film;
+            case "Technology": return R.drawable.ic_cpu;
+            case "Travel": return R.drawable.ic_plane;
+            case "Science": return R.drawable.ic_flask;
+            case "Comedy": return R.drawable.ic_smile;
+            case "Podcasts": return R.drawable.ic_mic;
+            case "Devotional": return R.drawable.ic_heart;
+            default: return R.drawable.ic_compass;
+        }
+    }
+
     private void explore() {
         ++listRequest;
         String[] topics = {"Music", "Gaming", "News", "Sports", "Education", "Entertainment",
                 "Technology", "Travel", "Science", "Comedy", "Podcasts", "Devotional"};
         List<Row> out = new ArrayList<>();
-        for (String topic : topics) out.add(new Row(topic, "Explore " + topic.toLowerCase(Locale.ROOT) + " videos", null,
+        for (String topic : topics) out.add(new Row(topic,
+                "Explore " + topic.toLowerCase(Locale.ROOT) + " videos", null, topicIcon(topic),
                 () -> search(topic, topic.toUpperCase(Locale.ROOT), "Explore results"), null));
         show("EXPLORE", out, "");
     }
@@ -638,13 +754,13 @@ public final class MainActivity extends Activity {
     private void showLibrary() {
         ++listRequest;
         List<Row> out = new ArrayList<>();
-        out.add(new Row("Saved", library.tracks("saved").size() + " videos", null,
+        out.add(new Row("Saved", library.tracks("saved").size() + " videos", null, R.drawable.ic_bookmark,
                 () -> local("SAVED", library.tracks("saved"), "Use Save on a video to keep it here."), null));
-        out.add(new Row("History", library.tracks("history").size() + " videos", null,
+        out.add(new Row("History", library.tracks("history").size() + " videos", null, R.drawable.ic_history,
                 () -> local("HISTORY", library.tracks("history"), "Videos you watch appear here."), null));
-        out.add(new Row("Following", library.follows().size() + " channels", null, this::follows, null));
-        out.add(new Row("Playlists", library.playlistNames().size() + " playlists", null, this::showPlaylists, null));
-        out.add(new Row("Queue", queue.size() + " videos", null, this::showQueue, null));
+        out.add(new Row("Following", library.follows().size() + " channels", null, R.drawable.ic_users, this::follows, null));
+        out.add(new Row("Playlists", library.playlistNames().size() + " playlists", null, R.drawable.ic_playlist, this::showPlaylists, null));
+        out.add(new Row("Queue", queue.size() + " videos", null, R.drawable.ic_queue, this::showQueue, null));
         show("YOUR LIBRARY · STORED ON THIS DEVICE", out, "");
     }
 
