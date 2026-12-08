@@ -236,7 +236,7 @@ public final class CoreTest {
 
         boolean noChannelPages = false;
         try {
-            unsupportedBackend.channelVideos("channel", 5);
+            unsupportedBackend.channelVideos("UC1234567890123456789012", 5);
         } catch (ResolveException e) {
             noChannelPages = e.kind == Kind.UNSUPPORTED;
         }
@@ -244,7 +244,7 @@ public final class CoreTest {
 
         boolean noChannelPlaylists = false;
         try {
-            unsupportedBackend.channelPlaylists("channel", 5);
+            unsupportedBackend.channelPlaylists("UC1234567890123456789012", 5);
         } catch (ResolveException e) {
             noChannelPlaylists = e.kind == Kind.UNSUPPORTED;
         }
@@ -274,7 +274,7 @@ public final class CoreTest {
 
         try (SrotEngine e = new SrotEngine(
                 Arrays.asList(unsupportedBackend, channelFallback))) {
-            List<Track> result = e.channelVideos("channel", 5);
+            List<Track> result = e.channelVideos("UC1234567890123456789012", 5);
             check(result.size() == 1 && result.get(0).title.equals("fallback"),
                     "unsupported channel operation falls back to another backend");
         }
