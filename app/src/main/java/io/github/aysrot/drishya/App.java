@@ -21,7 +21,12 @@ public final class App extends Application {
         if (dhara == null) dhara = new DharaBackend();
         List<Backend> backends = new ArrayList<>();
         backends.add(dhara);
-        String token = new Library(this).backupToken();
+        String token = "";
+        try {
+            token = new Library(this).backupToken();
+        } catch (RuntimeException e) {
+            // Keep native playback available if the optional token cannot be read.
+        }
         if (!token.isEmpty()) {
             backends.add(new SetuBackend("http://127.0.0.1:8765", token));
         }

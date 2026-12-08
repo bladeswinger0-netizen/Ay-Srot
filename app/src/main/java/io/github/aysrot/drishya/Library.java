@@ -23,19 +23,40 @@ final class Library {
         prefs = context.getSharedPreferences("library", Context.MODE_PRIVATE);
     }
 
-    List<Track> tracks(String key) {
-        List<Track> out = new ArrayList<>();
+
+    private void preserveMalformed(String key, String raw) {
+        String recoveryKey = "recovery:" + key;
+        if (!prefs.contains(recoveryKey)) {
+            prefs.edit().putString(recoveryKey, raw).commit();
+        }
+    }
+
+    private JSONArray readArray(String key) {
+        String raw = prefs.getString(key, "[]");
         try {
-            JSONArray a = new JSONArray(prefs.getString(key, "[]"));
-            for (int i = 0; i < a.length(); i++) {
-                JSONObject o = a.getJSONObject(i);
-                // Entries saved before views and dates existed read as unknown (-1 and "").
-                out.add(new Track(o.getString("id"), o.optString("title"), o.optString("artist"), o.optLong("duration"),
-                        o.has("views") ? o.optLong("views", -1) : -1, o.optString("uploadDate", ""),
-                        o.optString("channelId", "")));
-            }
+            return new JSONArray(raw);
         } catch (JSONException e) {
-            // A damaged list reads as empty.
+            preserveMalformed(key, raw);
+            return new JSONArray();
+        }
+    }
+
+        List<Track> tracks(String key) {
+        List<Track> out = new ArrayList<>();
+        JSONArray a = readArray(key);
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int i = 0; i < a.length() && out.size() < LIMIT; i++) {
+            try {
+                JSONObject o = a.getJSONObject(i);
+                String id = o.getString("id");
+                if (id.isEmpty() || !seen.add(id)) continue;
+                out.add(new Track(id, o.optString("title"), o.optString("artist"),
+                        Math.max(0, o.optLong("duration")),
+                        o.has("views") ? o.optLong("views", -1) : -1,
+                        o.optString("uploadDate", ""), o.optString("channelId", "")));
+            } catch (JSONException ignored) {
+                // Ignore an invalid individual entry without losing valid entries.
+            }
         }
         return out;
     }
@@ -80,50 +101,70 @@ final class Library {
         write("saved", list);
     }
 
-    List<String> follows() {
+        List<String> follows() {
         List<String> out = new ArrayList<>();
-        try {
-            JSONArray a = new JSONArray(prefs.getString("follows", "[]"));
-            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
-        } catch (JSONException e) {
-            // A damaged list reads as empty.
+        JSONArray a = readArray("follows");
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int i = 0; i < a.length() && out.size() < LIMIT; i++) {
+            String channel = a.optString(i, "").trim();
+            if (!channel.isEmpty() && seen.add(channel)) out.add(channel);
         }
         return out;
     }
 
-    void toggleFollow(String channel) {
+        void toggleFollow(String channel) {
+        String value = channel == null ? "" : channel.trim();
+        if (value.isEmpty()) return;
         List<String> list = follows();
-        if (!list.remove(channel)) list.add(0, channel);
+        if (!list.remove(value)) {
+            if (list.size() >= LIMIT) list.remove(list.size() - 1);
+            list.add(0, value);
+        }
         prefs.edit().putString("follows", new JSONArray(list).toString()).apply();
     }
 
     // ---- local playlists (named lists of videos, kept on this phone) ----
 
-    List<String> playlistNames() {
+        List<String> playlistNames() {
         List<String> out = new ArrayList<>();
-        try {
-            JSONArray a = new JSONArray(prefs.getString("playlist.names", "[]"));
-            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
-        } catch (JSONException e) {
-            // A damaged list reads as empty.
+        JSONArray a = readArray("playlist.names");
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (int i = 0; i < a.length() && out.size() < 50; i++) {
+            String name = a.optString(i, "").trim();
+            if (validPlaylistName(name) && seen.add(name)) out.add(name);
         }
         return out;
     }
 
-    List<Track> playlist(String name) { return tracks("playlist:" + name); }
+    List<Track> playlist(String name) {
+        if (!validPlaylistName(name)) return new ArrayList<>();
+        return tracks("playlist:" + name);
+    }
+
+    private static boolean validPlaylistName(String name) {
+        return name != null && !name.trim().isEmpty() && name.trim().length() <= 60
+                && !name.contains("/") && !name.contains("\\");
+    }
 
     /** Creates or replaces a playlist; an existing name is kept in place. */
-    void savePlaylist(String name, List<Track> tracks) {
+        void savePlaylist(String name, List<Track> tracks) {
+        if (!validPlaylistName(name) || tracks == null) return;
+        name = name.trim();
         List<String> names = playlistNames();
-        if (!names.contains(name)) names.add(0, name);
+        if (!names.contains(name)) {
+            if (names.size() >= 50) return;
+            names.add(0, name);
+        }
         prefs.edit().putString("playlist.names", new JSONArray(names).toString()).apply();
         write("playlist:" + name, new ArrayList<>(tracks));
     }
 
-    void deletePlaylist(String name) {
+        void deletePlaylist(String name) {
+        if (!validPlaylistName(name)) return;
         List<String> names = playlistNames();
-        names.remove(name);
-        prefs.edit().putString("playlist.names", new JSONArray(names).toString()).remove("playlist:" + name).apply();
+        names.remove(name.trim());
+        prefs.edit().putString("playlist.names", new JSONArray(names).toString())
+                .remove("playlist:" + name.trim()).apply();
     }
 
     void clearHistory() { prefs.edit().remove("history").remove("positions").apply(); }
@@ -137,23 +178,38 @@ final class Library {
         write("queue", tracks);
     }
 
-    long position(String id) {
+        long position(String id) {
         try {
-            return new JSONObject(prefs.getString("positions", "{}")).optLong(id);
+            return Math.max(0, new JSONObject(prefs.getString("positions", "{}")).optLong(id));
         } catch (JSONException e) {
+            preserveMalformed("positions", prefs.getString("positions", "{}"));
             return 0;
         }
     }
 
-    void position(String id, long positionMs, long durationMs) {
+        void position(String id, long positionMs, long durationMs) {
+        if (id == null || id.isEmpty()) return;
         try {
-            JSONObject all = new JSONObject(prefs.getString("positions", "{}"));
+            String raw = prefs.getString("positions", "{}");
+            JSONObject all;
+            try {
+                all = new JSONObject(raw);
+            } catch (JSONException damaged) {
+                preserveMalformed("positions", raw);
+                all = new JSONObject();
+            }
             all.remove(id);
-            if (positionMs > 5_000 && positionMs < durationMs - 10_000) all.put(id, positionMs);
-            while (all.length() > LIMIT) all.remove(all.keys().next());
+            if (positionMs > 5_000 && positionMs < durationMs - 10_000) {
+                all.put(id, positionMs);
+            }
+            while (all.length() > LIMIT) {
+                java.util.Iterator<String> keys = all.keys();
+                if (!keys.hasNext()) break;
+                all.remove(keys.next());
+            }
             prefs.edit().putString("positions", all.toString()).apply();
-        } catch (JSONException e) {
-            prefs.edit().remove("positions").apply();
+        } catch (JSONException ignored) {
+            // Do not destroy the stored positions on serialization failure.
         }
     }
 
@@ -163,6 +219,10 @@ final class Library {
     void maxHeight(int h) { prefs.edit().putInt("height", h).apply(); }
     boolean autoplay() { return prefs.getBoolean("autoplay", true); }
     void autoplay(boolean on) { prefs.edit().putBoolean("autoplay", on).apply(); }
-    String backupToken() { return prefs.getString("token", ""); }
-    void backupToken(String t) { prefs.edit().putString("token", t.trim()).apply(); }
+        String backupToken() {
+        return TokenVault.read(prefs);
+    }
+        void backupToken(String t) {
+        TokenVault.write(prefs, t);
+    }
 }

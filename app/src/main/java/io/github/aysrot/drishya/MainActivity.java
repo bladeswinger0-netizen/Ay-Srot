@@ -1140,7 +1140,11 @@ public final class MainActivity extends Activity {
         EditText token = new EditText(this);
         token.setHint("Backup service token");
         token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        token.setText(library.backupToken());
+        try {
+            token.setText(library.backupToken());
+        } catch (RuntimeException e) {
+            toast("Saved backup token is unavailable. Re-enter it if needed.");
+        }
         token.setSingleLine(true);
         token.setVisibility(View.GONE);
         TextView advanced = text("Advanced · Backup service (optional)", 13, DIM);
@@ -1174,12 +1178,18 @@ public final class MainActivity extends Activity {
         content.addView(legal);
         new AlertDialog.Builder(this).setTitle("Settings").setView(content)
                 .setPositiveButton("Save", (d, w) -> {
-                    String oldToken = library.backupToken();
-                    String newToken = token.getText().toString();
-                    library.backupToken(newToken);
-                    library.autoplay(autoplay.isChecked());
-                    if (!oldToken.equals(newToken)) app().rebuildEngine();
-                    labels();
+                    try {
+                        String oldToken = "";
+                        try { oldToken = library.backupToken(); }
+                        catch (RuntimeException ignored) { }
+                        String newToken = token.getText().toString();
+                        library.backupToken(newToken);
+                        library.autoplay(autoplay.isChecked());
+                        if (!oldToken.equals(newToken)) app().rebuildEngine();
+                        labels();
+                    } catch (RuntimeException e) {
+                        toast("Could not securely save the backup token.");
+                    }
                 })
                 .setNeutralButton("Clear history", (d, w) -> { library.clearHistory(); explore(); })
                 .setNegativeButton("Cancel", null)
