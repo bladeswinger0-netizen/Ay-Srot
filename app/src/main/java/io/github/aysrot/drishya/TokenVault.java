@@ -53,8 +53,16 @@ final class TokenVault {
             encrypted = encrypt(token);
         } catch (IllegalStateException e) {
             if (!isPermanentlyInvalidated(e)) throw e;
-            deleteKey();
-            encrypted = encrypt(token);
+            try {
+                deleteKey();
+                encrypted = encrypt(token);
+            } catch (Exception recoveryError) {
+                recoveryError.addSuppressed(e);
+                throw new IllegalStateException(
+                        "Could not recover the invalidated encryption key.",
+                        recoveryError
+                );
+            }
         }
         if (!prefs.edit().putString(ENCRYPTED, encrypted).remove(LEGACY).commit()) {
             throw new IllegalStateException("Could not save encrypted token");
