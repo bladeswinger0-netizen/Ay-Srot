@@ -219,6 +219,8 @@ final class Library {
     void maxHeight(int h) { prefs.edit().putInt("height", h).apply(); }
     boolean autoplay() { return prefs.getBoolean("autoplay", true); }
     void autoplay(boolean on) { prefs.edit().putBoolean("autoplay", on).apply(); }
+    boolean smartAutoplay() { return prefs.getBoolean("smart_autoplay", true); }
+    void smartAutoplay(boolean on) { prefs.edit().putBoolean("smart_autoplay", on).apply(); }
         String backupToken() {
         return TokenVault.read(prefs);
     }

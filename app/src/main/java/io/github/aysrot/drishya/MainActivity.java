@@ -79,6 +79,8 @@ public final class MainActivity extends Activity {
     private final List<Track> queue = new ArrayList<>();
     private final List<String> played = new ArrayList<>();
     private List<Track> related = new ArrayList<>();
+    private final List<Track> smartQueue = new ArrayList<>();
+    private boolean musicSession;
     private Library library;
 
     private ListenableFuture<MediaController> controllerFuture;
@@ -188,7 +190,8 @@ public final class MainActivity extends Activity {
 
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
-            if (state == Player.STATE_ENDED && library.autoplay()) next();
+            if (state == Player.STATE_ENDED
+                && (library.autoplay() || (musicSession && library.smartAutoplay()))) next();
         }
 
         @Override public void onIsPlayingChanged(boolean playing) {
@@ -692,12 +695,14 @@ public final class MainActivity extends Activity {
         status.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
-    private List<Row> cards(List<Track> tracks) {
+    private List<Row> cards(List<Track> tracks) { return cards(tracks, false); }
+
+    private List<Row> cards(List<Track> tracks, boolean music) {
         List<Row> out = new ArrayList<>();
         for (Track t : tracks) {
             String length = t.durationSeconds > 0 ? clock(t.durationSeconds) : "";
             out.add(new Row(t.title, Meta.join(t.artist, Meta.views(t.viewCount), Meta.date(t.uploadDate), length), t.id,
-                    () -> open(t), () -> trackMenu(t)));
+                    () -> open(t, music), () -> trackMenu(t)));
         }
         return out;
     }
@@ -747,7 +752,8 @@ public final class MainActivity extends Activity {
         List<Row> out = new ArrayList<>();
         for (String topic : topics) out.add(new Row(topic,
                 "Explore " + topic.toLowerCase(Locale.ROOT) + " videos", null, topicIcon(topic),
-                () -> search(topic, topic.toUpperCase(Locale.ROOT), "Explore results"), null));
+                () -> search(topic, topic.toUpperCase(Locale.ROOT), "Explore results",
+                        topic.equals("Music")), null));
         show("EXPLORE", out, "");
     }
 
@@ -976,6 +982,10 @@ public final class MainActivity extends Activity {
     private void search(String q) { search(q, "RESULTS", "Nothing found."); }
 
     private void search(String q, String title, String empty) {
+        search(q, title, empty, false);
+    }
+
+    private void search(String q, String title, String empty, boolean music) {
         int mine = ++listRequest;
         ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(), 0);
         query.clearFocus();
@@ -987,7 +997,7 @@ public final class MainActivity extends Activity {
                 try {
                     List<Track> found = engine.search(q, 24);
                     main.post(() -> { if (mine == listRequest) {
-                        show(title, cards(found), found.isEmpty() ? empty : "");
+                        show(title, cards(found, music), found.isEmpty() ? empty : "");
                     }});
                 } catch (ResolveException e) {
                     main.post(() -> { if (mine == listRequest) status(message(e)); });
@@ -999,11 +1009,20 @@ public final class MainActivity extends Activity {
 
     // ---- playback ----
 
-    private void open(Track t) {
+    private void open(Track t) { open(t, false, false); }
+
+    private void open(Track t, boolean music) { open(t, music, false); }
+
+    private void open(Track t, boolean music, boolean automatic) {
+        musicSession = music;
+        if (!automatic) smartQueue.clear();
         remember();
         int mine = ++playRequest;
         int browsing = ++listRequest;
-        if (current != null) played.add(current.track.id);
+        if (current != null && current.track.id != null && !played.contains(current.track.id)) {
+            played.add(current.track.id);
+            while (played.size() > 100) played.remove(0);
+        }
         current = null;
         retried = false;
         captionIndex = -1;
@@ -1053,7 +1072,8 @@ public final class MainActivity extends Activity {
                     main.post(() -> {
                         if (mine != playRequest || browsing != listRequest) return;
                         related = recommendations;
-                        show("MORE LIKE THIS", cards(recommendations),
+                        if (musicSession && library.smartAutoplay()) addSmartTracks(recommendations);
+                        show("MORE LIKE THIS", cards(recommendations, musicSession),
                                 recommendations.isEmpty() ? "No related videos found." : "");
                     });
                 } catch (ResolveException e) {
@@ -1109,13 +1129,50 @@ public final class MainActivity extends Activity {
         // Current quality is shown in the in-player settings menu, not in the action row.
     }
 
+    private void addSmartTracks(List<Track> candidates) {
+        if (candidates == null) return;
+        for (Track candidate : candidates) {
+            if (smartQueue.size() >= 20) break;
+            if (candidate == null || candidate.id == null || candidate.id.isEmpty()
+                    || (current != null && candidate.id.equals(current.track.id))
+                    || played.contains(candidate.id)) continue;
+            boolean duplicate = false;
+            for (Track item : smartQueue) {
+                if (candidate.id.equals(item.id)) { duplicate = true; break; }
+            }
+            if (!duplicate) {
+                for (Track item : queue) {
+                    if (candidate.id.equals(item.id)) { duplicate = true; break; }
+                }
+            }
+            if (!duplicate) smartQueue.add(candidate);
+        }
+    }
+
     private void next() {
         Track pick = queue.isEmpty() ? null : queue.remove(0);
         saveQueue();
-        if (pick == null) {
-            for (Track t : related) if (!played.contains(t.id)) { pick = t; break; }
+        if (pick == null && musicSession && library.smartAutoplay()) {
+            if (smartQueue.isEmpty()) addSmartTracks(related);
+            while (!smartQueue.isEmpty()) {
+                Track candidate = smartQueue.remove(0);
+                if (candidate.id == null || candidate.id.isEmpty()
+                        || played.contains(candidate.id)
+                        || (current != null && candidate.id.equals(current.track.id))) continue;
+                pick = candidate;
+                break;
+            }
         }
-        if (pick != null) open(pick);
+        if (pick == null && library.autoplay()) {
+            for (Track t : related) {
+                if (t.id != null && !played.contains(t.id)
+                        && (current == null || !t.id.equals(current.track.id))) {
+                    pick = t;
+                    break;
+                }
+            }
+        }
+        if (pick != null) open(pick, musicSession, true);
     }
 
     /** Stops playback, clears the loaded media and hides the player. Also cancels a video still loading. */
@@ -1274,6 +1331,12 @@ public final class MainActivity extends Activity {
         autoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
         autoplay.setChecked(library.autoplay());
         content.addView(autoplay);
+        android.widget.CheckBox smartAutoplay = new android.widget.CheckBox(this);
+        smartAutoplay.setText("Smart Music Autoplay · similar songs");
+        smartAutoplay.setTextColor(TEXT);
+        smartAutoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        smartAutoplay.setChecked(library.smartAutoplay());
+        content.addView(smartAutoplay);
         TextView quality = text(getString(R.string.default_quality, qualityLabel(library.maxHeight())), 14, GOLD);
         quality.setPadding(0, dp(12), 0, dp(8));
         quality.setOnClickListener(v -> {
@@ -1301,6 +1364,8 @@ public final class MainActivity extends Activity {
                         String newToken = token.getText().toString();
                         library.backupToken(newToken);
                         library.autoplay(autoplay.isChecked());
+                        library.smartAutoplay(smartAutoplay.isChecked());
+                        if (!smartAutoplay.isChecked()) smartQueue.clear();
                         if (!oldToken.equals(newToken)) app().rebuildEngine();
                         labels();
                     } catch (RuntimeException e) {
