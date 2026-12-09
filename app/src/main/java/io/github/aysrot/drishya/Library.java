@@ -101,26 +101,248 @@ final class Library {
         write("saved", list);
     }
 
-        List<String> follows() {
-        List<String> out = new ArrayList<>();
-        JSONArray a = readArray("follows");
+        static final class FollowedChannel {
+        final String id;
+        final String name;
+
+        FollowedChannel(String id, String name) {
+            this.id = id == null ? "" : id;
+            this.name = name == null ? "" : name;
+        }
+    }
+
+    private static boolean validFollowChannelId(String id) {
+        return id != null && io.github.aysrot.core.Ids.CHANNEL.matcher(id).matches();
+    }
+
+    /**
+     * Returns distinct channel identities. Two channels with the same display
+     * name remain separate when their channel IDs differ. Legacy name-only
+     * follows are retained as separate, searchable entries.
+     */
+    List<FollowedChannel> followedChannels() {
+        List<FollowedChannel> out = new ArrayList<>();
         java.util.HashSet<String> seen = new java.util.HashSet<>();
+        JSONArray a = readArray("follows");
+
         for (int i = 0; i < a.length() && out.size() < LIMIT; i++) {
-            String channel = a.optString(i, "").trim();
-            if (!channel.isEmpty() && seen.add(channel)) out.add(channel);
+            Object item = a.opt(i);
+            String id = "";
+            String name = "";
+
+            if (item instanceof JSONObject) {
+                JSONObject entry = (JSONObject) item;
+                String candidateId = entry.optString("id", "").trim();
+                name = entry.optString("name", "").trim();
+                if (validFollowChannelId(candidateId)) id = candidateId;
+            } else {
+                name = a.optString(i, "").trim();
+            }
+
+            if (name.isEmpty()) continue;
+
+            String identity = id.isEmpty() ? "legacy:" + name : "id:" + id;
+            if (seen.add(identity)) out.add(new FollowedChannel(id, name));
         }
         return out;
     }
 
-        void toggleFollow(String channel) {
+    // Compatibility display list. Identity-aware UI should use followedChannels().
+    List<String> follows() {
+        List<String> out = new ArrayList<>();
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+        for (FollowedChannel channel : followedChannels()) {
+            if (seen.add(channel.name)) out.add(channel.name);
+        }
+        return out;
+    }
+
+    boolean isFollowing(Track track) {
+        if (track == null) return false;
+
+        String id = track.channelId == null ? "" : track.channelId.trim();
+        String name = track.artist == null ? "" : track.artist.trim();
+        boolean validId = validFollowChannelId(id);
+        if (!validId && name.isEmpty()) return false;
+
+        JSONArray a = readArray("follows");
+        for (int i = 0; i < a.length(); i++) {
+            Object item = a.opt(i);
+
+            if (item instanceof JSONObject) {
+                JSONObject entry = (JSONObject) item;
+                String savedId = entry.optString("id", "").trim();
+                String savedName = entry.optString("name", "").trim();
+
+                // A known channel ID is authoritative. Never conflate two
+                // channels merely because their display names happen to match.
+                if (validId) {
+                    if (id.equals(savedId)) return true;
+                } else if (name.equals(savedName)) {
+                    return true;
+                }
+            } else if (!validId && name.equals(a.optString(i, "").trim())) {
+                // A legacy name can only be matched when the track has no ID.
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void toggleFollow(Track track) {
+        if (track == null) return;
+
+        String id = track.channelId == null ? "" : track.channelId.trim();
+        String name = track.artist == null ? "" : track.artist.trim();
+        boolean validId = validFollowChannelId(id);
+        if (name.isEmpty() && !validId) return;
+
+        JSONArray old = readArray("follows");
+        JSONArray next = new JSONArray();
+        boolean removed = false;
+
+        for (int i = 0; i < old.length(); i++) {
+            Object item = old.opt(i);
+            boolean match = false;
+
+            if (item instanceof JSONObject) {
+                JSONObject entry = (JSONObject) item;
+                String savedId = entry.optString("id", "").trim();
+                String savedName = entry.optString("name", "").trim();
+
+                if (validId) {
+                    match = id.equals(savedId);
+                } else {
+                    match = !validFollowChannelId(savedId) && name.equals(savedName);
+                }
+            } else {
+                String legacyName = old.optString(i, "").trim();
+                match = !validId && name.equals(legacyName);
+            }
+
+            if (match) {
+                removed = true;
+            } else if (item != null) {
+                next.put(item);
+            }
+        }
+
+        if (!removed) {
+            if (next.length() >= LIMIT) {
+                JSONArray bounded = new JSONArray();
+                for (int i = 0; i < LIMIT - 1; i++) bounded.put(next.opt(i));
+                next = bounded;
+            }
+
+            if (validId) {
+                try {
+                    next.put(new JSONObject().put("id", id).put("name", name));
+                } catch (JSONException ignored) {
+                    return;
+                }
+            } else {
+                next.put(name);
+            }
+        }
+
+        prefs.edit().putString("follows", next.toString()).apply();
+    }
+
+    /** Remove exactly one identified channel, regardless of its display name. */
+    void removeFollowById(String channelId) {
+        if (!validFollowChannelId(channelId)) return;
+
+        JSONArray old = readArray("follows");
+        JSONArray next = new JSONArray();
+        boolean removed = false;
+
+        for (int i = 0; i < old.length(); i++) {
+            Object item = old.opt(i);
+            boolean match = false;
+
+            if (item instanceof JSONObject) {
+                String savedId = ((JSONObject) item).optString("id", "").trim();
+                match = channelId.equals(savedId);
+            }
+
+            if (match) removed = true;
+            else if (item != null) next.put(item);
+        }
+
+        if (removed) prefs.edit().putString("follows", next.toString()).apply();
+    }
+
+    /** Remove only a legacy name-only entry; identified channels are untouched. */
+    void removeLegacyFollow(String name) {
+        if (name == null || name.trim().isEmpty()) return;
+
+        String wanted = name.trim();
+        JSONArray old = readArray("follows");
+        JSONArray next = new JSONArray();
+        boolean removed = false;
+
+        for (int i = 0; i < old.length(); i++) {
+            Object item = old.opt(i);
+            boolean legacy = false;
+            String savedName = "";
+
+            if (item instanceof JSONObject) {
+                JSONObject entry = (JSONObject) item;
+                savedName = entry.optString("name", "").trim();
+                legacy = !validFollowChannelId(entry.optString("id", "").trim());
+            } else {
+                savedName = old.optString(i, "").trim();
+                legacy = true;
+            }
+
+            if (legacy && wanted.equals(savedName)) {
+                removed = true;
+            } else if (item != null) {
+                next.put(item);
+            }
+        }
+
+        if (removed) prefs.edit().putString("follows", next.toString()).apply();
+    }
+
+    // Compatibility name-based lookup. New UI should retain and use channel IDs.
+    String followChannelId(String name) {
+        if (name == null) return "";
+        String wanted = name.trim();
+
+        for (FollowedChannel channel : followedChannels()) {
+            if (wanted.equals(channel.name) && !channel.id.isEmpty()) return channel.id;
+        }
+        return "";
+    }
+
+    // Compatibility removal affects legacy entries only, never identified channels.
+    void removeFollow(String name) {
+        removeLegacyFollow(name);
+    }
+
+    // Compatibility for callers that still toggle a name-only legacy entry.
+    void toggleFollow(String channel) {
         String value = channel == null ? "" : channel.trim();
         if (value.isEmpty()) return;
-        List<String> list = follows();
-        if (!list.remove(value)) {
-            if (list.size() >= LIMIT) list.remove(list.size() - 1);
-            list.add(0, value);
+
+        boolean legacyExists = false;
+        for (FollowedChannel item : followedChannels()) {
+            if (item.id.isEmpty() && value.equals(item.name)) {
+                legacyExists = true;
+                break;
+            }
         }
-        prefs.edit().putString("follows", new JSONArray(list).toString()).apply();
+
+        if (legacyExists) {
+            removeLegacyFollow(value);
+            return;
+        }
+
+        JSONArray a = readArray("follows");
+        if (a.length() >= LIMIT) return;
+        a.put(value);
+        prefs.edit().putString("follows", a.toString()).apply();
     }
 
     // ---- local playlists (named lists of videos, kept on this phone) ----
@@ -242,6 +464,53 @@ final class Library {
         while (recent.size() > 100) recent.remove(recent.size() - 1);
         prefs.edit().putString("recent.music", new JSONArray(recent).toString()).apply();
     }
+    // ---- recent searches (stored locally on this device) ----
+
+    List<String> recentSearches() {
+        List<String> out = new ArrayList<>();
+        JSONArray a = readArray("recent.searches");
+        java.util.HashSet<String> seen = new java.util.HashSet<>();
+
+        for (int i = 0; i < a.length() && out.size() < 20; i++) {
+            String value = a.optString(i, "").trim();
+            String key = value.toLowerCase(java.util.Locale.ROOT);
+            if (!value.isEmpty() && value.length() <= 200 && seen.add(key)) {
+                out.add(value);
+            }
+        }
+        return out;
+    }
+
+    void rememberSearch(String query) {
+        if (query == null) return;
+        String value = query.trim();
+        if (value.isEmpty() || value.length() > 200) return;
+
+        List<String> recent = recentSearches();
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            if (recent.get(i).equalsIgnoreCase(value)) recent.remove(i);
+        }
+        recent.add(0, value);
+        while (recent.size() > 20) recent.remove(recent.size() - 1);
+
+        prefs.edit().putString("recent.searches", new JSONArray(recent).toString()).apply();
+    }
+
+    void removeSearch(String query) {
+        if (query == null || query.trim().isEmpty()) return;
+        String wanted = query.trim();
+        List<String> recent = recentSearches();
+
+        for (int i = recent.size() - 1; i >= 0; i--) {
+            if (recent.get(i).equalsIgnoreCase(wanted)) recent.remove(i);
+        }
+        prefs.edit().putString("recent.searches", new JSONArray(recent).toString()).apply();
+    }
+
+    void clearSearches() {
+        prefs.edit().remove("recent.searches").apply();
+    }
+
         String backupToken() {
         return TokenVault.read(prefs);
     }

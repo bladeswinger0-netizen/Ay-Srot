@@ -37,7 +37,9 @@ final class StreamFactory implements MediaSource.Factory {
         Bundle extras = item.requestMetadata.extras;
         DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                 .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
-                .setAllowCrossProtocolRedirects(false);
+                .setAllowCrossProtocolRedirects(false)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(30_000);
         String audio = null, captionUrl = null, captionLang = "", captionName = "";
         if (extras != null) {
             audio = extras.getString(AUDIO);

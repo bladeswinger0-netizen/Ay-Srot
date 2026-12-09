@@ -645,6 +645,49 @@ public final class CoreTest {
             try { new SetuBackend(url, "wrong").search("x", 1); check(false, "auth"); }
             catch (ResolveException e) { check(e.kind == Kind.BLOCKED, "auth kind"); }
         }
+        // Discovery search ranking: relevance, deduplication and stable ties.
+        Track searchExact = new Track("searchExact01", "Midnight City", "M83", 240);
+        Track searchPartial = new Track("searchPart001", "Midnight City live", "Unknown", 200);
+        Track searchArtist = new Track("searchArtist1", "Live at the venue", "M83", 180);
+        Track searchOther = new Track("searchOther01", "Cooking tutorial", "Kitchen", 300);
+
+        List<Track> searchRanked = DiscoveryRanker.rankSearch("Midnight City",
+                Arrays.asList(searchOther, searchPartial, searchExact, searchArtist,
+                        searchExact, null));
+
+        check(searchRanked.size() == 4,
+                "discovery search removes duplicate and null tracks");
+        check(searchRanked.get(0).id.equals("searchExact01"),
+                "exact title match ranks first");
+        check(searchRanked.get(1).id.equals("searchPart001"),
+                "partial title match ranks above unrelated results");
+
+        List<Track> searchTied = DiscoveryRanker.rankSearch("unknown phrase",
+                Arrays.asList(searchOther,
+                        new Track("searchOther02", "Another result", "Different", 100)));
+        check(searchTied.get(0).id.equals("searchOther01"),
+                "discovery search preserves provider order on ties");
+        check(DiscoveryRanker.rankSearch("x", null).isEmpty(),
+                "discovery search handles null result lists");
+
+        // Trending ranks known view counts first and preserves discovery order on ties.
+        Track viewsLow = new Track("viewsLow0001", "Low", "A", 10, 50, "", "");
+        Track viewsHigh = new Track("viewsHigh001", "High", "B", 10, 9000, "", "");
+        Track viewsUnknown = new Track("viewsUnknown", "Unknown", "C", 10);
+        Track viewsTie = new Track("viewsTie0001", "Tie", "D", 10, 9000, "", "");
+
+        List<Track> popular = DiscoveryRanker.rankTrending(Arrays.asList(
+                viewsLow, viewsUnknown, viewsHigh, viewsTie, viewsHigh, null));
+
+        check(popular.size() == 4, "trending removes duplicate and null tracks");
+        check(popular.get(0).id.equals("viewsHigh001")
+                        && popular.get(1).id.equals("viewsTie0001"),
+                "trending ranks higher known view counts first and preserves ties");
+        check(popular.get(3).id.equals("viewsUnknown"),
+                "trending puts unknown popularity metadata after known counts");
+        check(DiscoveryRanker.rankTrending(null).isEmpty(),
+                "trending handles null result lists");
+
         // Smart Mix ranking is relevant, stable, deduplicated and repeat-safe.
         Track playing = new Track(
                 "currenttrack01", "Midnight City", "M83", 240,

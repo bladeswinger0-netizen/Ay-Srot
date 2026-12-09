@@ -51,6 +51,8 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -59,6 +61,7 @@ import java.util.concurrent.TimeUnit;
 
 import io.github.aysrot.core.AudioSource;
 import io.github.aysrot.core.Caption;
+import io.github.aysrot.core.DiscoveryRanker;
 import io.github.aysrot.core.PlaylistRef;
 import io.github.aysrot.core.ResolveException;
 import io.github.aysrot.core.Resolved;
@@ -80,6 +83,8 @@ public final class MainActivity extends Activity {
     private final List<String> played = new ArrayList<>();
     private List<Track> related = new ArrayList<>();
     private final List<Track> smartQueue = new ArrayList<>();
+    private final Map<String, Boolean> preparedTracks = new ConcurrentHashMap<>();
+    private final Set<String> preparingTracks = ConcurrentHashMap.newKeySet();
     private boolean musicSession;
     private int smartDiscoveryGeneration;
     private int smartRefillAttempts;
@@ -144,6 +149,8 @@ public final class MainActivity extends Activity {
             if (view == null) {
                 view = new LinearLayout(MainActivity.this);
                 view.setPadding(dp(10), dp(10), dp(12), dp(10));
+                view.setMinimumHeight(dp(88));
+                view.setFocusable(true);
                 view.setGravity(Gravity.CENTER_VERTICAL);
                 view.setBackground(shape(Color.rgb(15, 14, 16), 16));
                 ImageView image = new ImageView(MainActivity.this);
@@ -421,6 +428,11 @@ public final class MainActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         playbackWork.shutdownNow();
         browseWork.shutdownNow();
+
+        // Drop cached stream resolutions and pending markers with this Activity.
+        preparedTracks.clear();
+        preparingTracks.clear();
+
         thumbs.close();
         super.onDestroy();
     }
@@ -451,6 +463,8 @@ public final class MainActivity extends Activity {
 
         query = new EditText(this);
         query.setHint("Search videos, music, topics…");
+        query.setContentDescription("Search videos, music and topics");
+        query.setMinHeight(dp(48));
         query.setSingleLine(true);
         query.setTextColor(TEXT);
         query.setHintTextColor(DIM);
@@ -486,11 +500,16 @@ public final class MainActivity extends Activity {
         if (gear != null) {
             gear.setVisibility(View.VISIBLE);
             gear.setContentDescription("Playback settings");
+            gear.setMinimumWidth(dp(48));
+            gear.setMinimumHeight(dp(48));
             gear.setOnClickListener(v -> choosePlaybackSettings());
         } else {
             // Defensive: only if the player layout ever lacks its gear. Still exactly one.
             TextView fallback = text("⚙", 21, TEXT);
             fallback.setGravity(Gravity.CENTER);
+            fallback.setContentDescription("Playback settings");
+            fallback.setMinimumWidth(dp(48));
+            fallback.setMinimumHeight(dp(48));
             fallback.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
             FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM | Gravity.END);
             fp.setMargins(0, 0, dp(12), dp(56));
@@ -509,7 +528,7 @@ public final class MainActivity extends Activity {
         closeButton.setMinHeight(dp(48));
         closeButton.setContentDescription("Close video");
         closeButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
-        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP | Gravity.END);
+        FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
         closeParams.setMargins(0, dp(10), dp(10), 0);
         playerStage.addView(closeButton, closeParams);
         closeButton.setOnClickListener(v -> close());
@@ -526,6 +545,8 @@ public final class MainActivity extends Activity {
         nowChannel.setSingleLine(true);
         nowChannel.setEllipsize(TextUtils.TruncateAt.END);
         nowChannel.setPadding(dp(14), dp(2), dp(14), dp(2));
+        nowChannel.setMinHeight(dp(48));
+        nowChannel.setContentDescription("Open channel");
         nowChannel.setVisibility(View.GONE);
         nowChannel.setOnClickListener(v -> { if (current != null) openChannelOf(current.track); });
         watch.addView(nowChannel);
@@ -538,7 +559,7 @@ public final class MainActivity extends Activity {
         actions = new LinearLayout(this);
         actions.setPadding(dp(10), dp(4), dp(10), dp(6));
         followButton = addAction("Follow", v -> {
-            if (current != null) { library.toggleFollow(current.track.artist); labels(); }
+            if (current != null) { library.toggleFollow(current.track); labels(); }
         });
         saveButton = addAction("Save", v -> {
             if (current != null) { library.toggleSaved(current.track); labels(); }
@@ -555,9 +576,13 @@ public final class MainActivity extends Activity {
 
         heading = text("", 12, DIM);
         heading.setPadding(dp(14), dp(8), dp(14), dp(2));
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            heading.setAccessibilityHeading(true);
+        }
         root.addView(heading);
         status = text("", 14, GOLD);
         status.setPadding(dp(14), dp(4), dp(14), dp(4));
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         root.addView(status);
 
         list = new ListView(this);
@@ -631,6 +656,9 @@ public final class MainActivity extends Activity {
             ((ImageView) tab.getChildAt(0)).setColorFilter(tint);
             ((TextView) tab.getChildAt(1)).setTextColor(tint);
             tab.setSelected(i == index);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                tab.setStateDescription(i == index ? "Selected" : "");
+            }
         }
     }
 
@@ -683,6 +711,8 @@ public final class MainActivity extends Activity {
     private TextView chip(String label, View.OnClickListener click) {
         TextView t = text(label, 13, TEXT);
         t.setPadding(dp(15), dp(9), dp(15), dp(9));
+        t.setMinHeight(dp(48));
+        t.setFocusable(true);
         t.setBackground(shape(CARD, 24));
         t.setOnClickListener(click);
         return t;
@@ -744,7 +774,46 @@ public final class MainActivity extends Activity {
     }
 
     private void trending() {
-        search("popular videos India", "POPULAR IN INDIA", "No popular videos found right now. Try again shortly.");
+        final int mine = ++listRequest;
+        show("", new ArrayList<>(), "Finding popular videos in India…");
+
+        submitBrowse(mine, () -> {
+            List<Track> merged = new ArrayList<>();
+            ResolveException failure = null;
+
+            try (SrotEngine.Lease lease = app().acquireEngine()) {
+                SrotEngine engine = lease.engine();
+                String[] queries = {
+                        "popular videos India",
+                        "trending music India",
+                        "trending gaming India",
+                        "popular news India"
+                };
+
+                for (String discoveryQuery : queries) {
+                    try {
+                        merged.addAll(engine.search(discoveryQuery, 12));
+                    } catch (ResolveException e) {
+                        if (failure == null) failure = e;
+                    }
+                }
+            }
+
+            final List<Track> ranked = DiscoveryRanker.rankTrending(merged);
+            final ResolveException problem = failure;
+
+            main.post(() -> {
+                if (mine != listRequest) return;
+                if (ranked.isEmpty() && problem != null) {
+                    show("", new ArrayList<>(), "");
+                    status(message(problem));
+                    return;
+                }
+                show("POPULAR DISCOVERY · INDIA",
+                        cards(ranked.subList(0, Math.min(36, ranked.size()))),
+                        "No popular videos found right now. Try again shortly.");
+            });
+        });
     }
 
     private int topicIcon(String topic) {
@@ -767,13 +836,24 @@ public final class MainActivity extends Activity {
 
     private void explore() {
         ++listRequest;
-        String[] topics = {"Music", "Gaming", "News", "Sports", "Education", "Entertainment",
-                "Technology", "Travel", "Science", "Comedy", "Podcasts", "Devotional"};
         List<Row> out = new ArrayList<>();
-        for (String topic : topics) out.add(new Row(topic,
-                "Explore " + topic.toLowerCase(Locale.ROOT) + " videos", null, topicIcon(topic),
-                () -> search(topic, topic.toUpperCase(Locale.ROOT), "Explore results",
-                        topic.equals("Music")), null));
+
+        out.add(new Row("Recent searches", "Search again or hold an item to remove it",
+                null, R.drawable.ic_history, this::searchHistory, null));
+
+        String[] topics = {
+                "Music", "Gaming", "News", "Sports", "Education", "Entertainment",
+                "Technology", "Travel", "Science", "Comedy", "Podcasts", "Devotional",
+                "History", "Food", "Nature", "Automotive", "Business", "Lifestyle"
+        };
+
+        for (String topic : topics) {
+            out.add(new Row(topic,
+                    "Explore " + topic.toLowerCase(Locale.ROOT) + " videos",
+                    null, topicIcon(topic),
+                    () -> search(topic, topic.toUpperCase(Locale.ROOT), "Explore results",
+                            topic.equals("Music")), null));
+        }
         show("EXPLORE", out, "");
     }
 
@@ -784,7 +864,7 @@ public final class MainActivity extends Activity {
                 () -> local("SAVED", library.tracks("saved"), "Use Save on a video to keep it here."), null));
         out.add(new Row("History", library.tracks("history").size() + " videos", null, R.drawable.ic_history,
                 () -> local("HISTORY", library.tracks("history"), "Videos you watch appear here."), null));
-        out.add(new Row("Following", library.follows().size() + " channels", null, R.drawable.ic_users, this::follows, null));
+        out.add(new Row("Following", library.followedChannels().size() + " channels", null, R.drawable.ic_users, this::follows, null));
         out.add(new Row("Playlists", library.playlistNames().size() + " playlists", null, R.drawable.ic_playlist, this::showPlaylists, null));
         out.add(new Row("Queue", queue.size() + " videos", null, R.drawable.ic_queue, this::showQueue, null));
         show("YOUR LIBRARY · STORED ON THIS DEVICE", out, "");
@@ -793,15 +873,34 @@ public final class MainActivity extends Activity {
     private void follows() {
         ++listRequest;
         List<Row> out = new ArrayList<>();
-        for (String c : library.follows()) {
-            out.add(new Row(c, "Show videos", null, () -> search(c), () -> { library.toggleFollow(c); follows(); labels(); }));
+
+        for (Library.FollowedChannel channel : library.followedChannels()) {
+            final String channelId = channel.id;
+            final String channelName = channel.name;
+            String subtitle = channelId.isEmpty()
+                    ? "Show videos · Legacy follow"
+                    : "Show videos · Channel";
+
+            out.add(new Row(channelName, subtitle, null,
+                    () -> {
+                        if (!channelId.isEmpty()) openChannel(channelId, channelName);
+                        else search(channelName);
+                    },
+                    () -> {
+                        if (!channelId.isEmpty()) library.removeFollowById(channelId);
+                        else library.removeLegacyFollow(channelName);
+                        follows();
+                        labels();
+                    }));
         }
+
         show("FOLLOWING · HOLD TO REMOVE", out, "Follow a channel from its video.");
     }
 
     private void saveQueue() {
         while (queue.size() > 200) queue.remove(queue.size() - 1);
         library.queueTracks(queue);
+        prepareNext();
     }
 
     private void showQueue() {
@@ -925,6 +1024,32 @@ public final class MainActivity extends Activity {
 
     // ---- channel pages ----
 
+    private void searchHistory() {
+        ++listRequest;
+        List<Row> out = new ArrayList<>();
+        List<String> recent = library.recentSearches();
+
+        if (!recent.isEmpty()) {
+            out.add(new Row("Clear search history", "Remove all locally saved searches",
+                    null, R.drawable.ic_close, () -> {
+                        library.clearSearches();
+                        searchHistory();
+                    }, null));
+        }
+
+        for (String term : recent) {
+            out.add(new Row(term, "Search again · Hold to remove",
+                    null, R.drawable.ic_history,
+                    () -> search(term),
+                    () -> {
+                        library.removeSearch(term);
+                        searchHistory();
+                    }));
+        }
+
+        show("RECENT SEARCHES", out, "Your recent searches will appear here.");
+    }
+
     private void openChannelOf(Track t) {
         if (t.channelId.isEmpty()) { search(t.artist); return; }  // no channel id known: fall back to a name search
         openChannel(t.channelId, t.artist);
@@ -1006,23 +1131,35 @@ public final class MainActivity extends Activity {
     }
 
     private void search(String q, String title, String empty, boolean music) {
+        if (q == null) return;
+        String term = q.trim();
+        if (term.isEmpty()) return;
+        if (term.length() > 200) term = term.substring(0, 200);
+
+        final String requested = term;
         int mine = ++listRequest;
-        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(query.getWindowToken(), 0);
+        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .hideSoftInputFromWindow(query.getWindowToken(), 0);
         query.clearFocus();
         show("", new ArrayList<>(), "Searching…");
+
         submitBrowse(mine, () -> {
             try (SrotEngine.Lease lease = app().acquireEngine()) {
                 SrotEngine engine = lease.engine();
-
                 try {
-                    List<Track> found = engine.search(q, 24);
-                    main.post(() -> { if (mine == listRequest) {
-                        show(title, cards(found, music), found.isEmpty() ? empty : "");
-                    }});
-                } catch (ResolveException e) {
-                    main.post(() -> { if (mine == listRequest) status(message(e)); });
-                }
+                    List<Track> found = engine.search(requested, 24);
+                    List<Track> ranked = DiscoveryRanker.rankSearch(requested, found);
 
+                    main.post(() -> {
+                        if (mine != listRequest) return;
+                        library.rememberSearch(requested);
+                        show(title, cards(ranked, music), ranked.isEmpty() ? empty : "");
+                    });
+                } catch (ResolveException e) {
+                    main.post(() -> {
+                        if (mine == listRequest) status(message(e));
+                    });
+                }
             }
         });
     }
@@ -1069,7 +1206,10 @@ public final class MainActivity extends Activity {
                 SrotEngine engine = lease.engine();
 
                 try {
-                    Resolved found = engine.resolve(t.id);
+                    // The engine owns expiry-aware caching. Never reuse a Resolved
+                    // object directly from the Activity's preparation marker.
+                    preparedTracks.remove(t.id);
+                    final Resolved found = engine.resolve(t.id);
                     main.post(() -> {
                         if (mine != playRequest) return;
                         current = found;
@@ -1147,6 +1287,7 @@ public final class MainActivity extends Activity {
                         if (mine != playRequest || browsing != listRequest) return;
                         related = recommendations;
                         if (musicSession && library.smartAutoplay()) addSmartTracks(recommendations);
+                        prepareNext();
                         show("MORE LIKE THIS", cards(recommendations, musicSession),
                                 recommendations.isEmpty() ? "No related videos found." : "");
                     });
@@ -1332,6 +1473,90 @@ public final class MainActivity extends Activity {
 
             smartQueue.add(candidate);
         }
+        prepareNext();
+    }
+
+
+    /**
+     * Resolve the most likely next item off the UI thread.
+     * This prepares metadata/stream resolution only; it does not preload media bytes.
+     */
+    private void prepareNext() {
+        if (destroyed || current == null || library == null) return;
+
+        Track candidate = null;
+
+        // Manual queue always has priority.
+        for (Track item : queue) {
+            if (item != null && item.id != null && !item.id.isEmpty()) {
+                candidate = item;
+                break;
+            }
+        }
+
+        // Then Smart Mix, respecting its separate default-on setting.
+        if (candidate == null && musicSession && library.smartAutoplay()) {
+            for (Track item : smartQueue) {
+                if (item != null && item.id != null && !item.id.isEmpty()
+                        && !played.contains(item.id)
+                        && !item.id.equals(current.track.id)) {
+                    candidate = item;
+                    break;
+                }
+            }
+        }
+
+        // Finally, use the ranked related list when autoplay is enabled.
+        if (candidate == null
+                && (musicSession ? library.smartAutoplay() : library.autoplay())) {
+            List<Track> ranked = io.github.aysrot.core.RecommendationRanker.rank(
+                    current.track, related, played);
+            for (Track item : ranked) {
+                if (item != null && item.id != null && !item.id.isEmpty()
+                        && !item.id.equals(current.track.id)) {
+                    candidate = item;
+                    break;
+                }
+            }
+        }
+
+        if (candidate == null) return;
+
+        final String candidateId = candidate.id;
+        if (preparedTracks.containsKey(candidateId)
+                || !preparingTracks.add(candidateId)) return;
+
+        final int requestAtStart = playRequest;
+        final String currentId = current.track.id;
+
+        try {
+            playbackWork.execute(() -> {
+                Resolved resolved = null;
+                try (SrotEngine.Lease lease = app().acquireEngine()) {
+                    resolved = lease.engine().resolve(candidateId);
+                } catch (ResolveException | RuntimeException ignored) {
+                    // Normal playback resolution remains the fallback.
+                }
+
+                final Resolved result = resolved;
+                main.post(() -> {
+                    preparingTracks.remove(candidateId);
+
+                    if (result == null || destroyed || requestAtStart != playRequest
+                            || current == null || !currentId.equals(current.track.id)) return;
+
+                    preparedTracks.put(candidateId, Boolean.TRUE);
+
+                    // Bound memory if the queue/discovery list changes repeatedly.
+                    while (preparedTracks.size() > 12) {
+                        String first = preparedTracks.keySet().iterator().next();
+                        preparedTracks.remove(first);
+                    }
+                });
+            });
+        } catch (RejectedExecutionException e) {
+            preparingTracks.remove(candidateId);
+        }
     }
 
     private void next() {
@@ -1423,6 +1648,8 @@ public final class MainActivity extends Activity {
         rememberCurrentMusicTrack();
         remember();
         ++playRequest;
+        preparedTracks.clear();
+        preparingTracks.clear();
         current = null;
         retried = false;
         if (player != null) { player.stop(); player.clearMediaItems(); }
@@ -1458,7 +1685,7 @@ public final class MainActivity extends Activity {
 
     private void labels() {
         if (current == null) return;
-        followButton.setText(library.follows().contains(current.track.artist) ? "Following ✓" : "Follow");
+        followButton.setText(library.isFollowing(current.track) ? "Following ✓" : "Follow");
         saveButton.setText(library.isSaved(current.track.id) ? "Saved ✓" : "Save");
     }
 
