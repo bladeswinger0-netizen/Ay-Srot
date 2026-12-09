@@ -71,8 +71,8 @@ import io.github.aysrot.core.VideoSource;
 
 @UnstableApi
 public final class MainActivity extends Activity {
-    private static final int GOLD = Color.rgb(210, 184, 126), DIM = Color.rgb(153, 148, 139),
-            TEXT = Color.rgb(244, 240, 231), CARD = Color.rgb(18, 17, 19), LINE = Color.rgb(54, 48, 39);
+    private static final int GOLD = Color.rgb(202, 174, 112), DIM = Color.rgb(151, 153, 160),
+            TEXT = Color.rgb(242, 241, 237), CARD = Color.rgb(21, 22, 26), LINE = Color.rgb(43, 44, 49);
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService playbackWork = boundedExecutor(2, 4, "srot-playback");
@@ -148,19 +148,23 @@ public final class MainActivity extends Activity {
             LinearLayout view = (LinearLayout) reuse;
             if (view == null) {
                 view = new LinearLayout(MainActivity.this);
-                view.setPadding(dp(10), dp(10), dp(12), dp(10));
-                view.setMinimumHeight(dp(88));
-                view.setFocusable(true);
+                view.setPadding(dp(10), dp(9), dp(14), dp(9));
+                view.setMinimumHeight(dp(90));
+                // ListView owns row taps. A focusable row can intercept them.
+                view.setFocusable(false);
+                view.setClickable(false);
+                view.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 view.setGravity(Gravity.CENTER_VERTICAL);
-                view.setBackground(shape(Color.rgb(15, 14, 16), 16));
+                view.setBackground(shape(Color.rgb(17, 18, 22), 14));
                 ImageView image = new ImageView(MainActivity.this);
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setBackground(shape(CARD, 12));
                 image.setClipToOutline(true);
-                view.addView(image, new LinearLayout.LayoutParams(dp(132), dp(74)));
+                view.addView(image, new LinearLayout.LayoutParams(dp(136), dp(77)));
                 LinearLayout words = column();
                 words.setPadding(dp(12), 0, 0, 0);
                 TextView title = text("", 15, TEXT);
+                title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 title.setMaxLines(2);
                 title.setEllipsize(TextUtils.TruncateAt.END);
                 words.addView(title);
@@ -171,7 +175,7 @@ public final class MainActivity extends Activity {
             ImageView image = (ImageView) view.getChildAt(0);
             if (row.thumbId != null) {
                 image.setVisibility(View.VISIBLE);
-                image.setLayoutParams(new LinearLayout.LayoutParams(dp(132), dp(74)));
+                image.setLayoutParams(new LinearLayout.LayoutParams(dp(136), dp(77)));
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setPadding(0, 0, 0, 0);
                 image.clearColorFilter();
@@ -441,7 +445,7 @@ public final class MainActivity extends Activity {
 
     private void buildScreen() {
         root = column();
-        root.setBackgroundColor(Color.rgb(8, 8, 9));
+        root.setBackgroundColor(Color.rgb(9, 10, 13));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -449,16 +453,23 @@ public final class MainActivity extends Activity {
         });
 
         header = column();
-        header.setPadding(dp(14), dp(10), dp(14), dp(6));
+        header.setPadding(dp(18), dp(14), dp(18), dp(10));
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout brand = column();
-        brand.addView(text("A² PRESENTS", 10, DIM));
-        TextView name = text("AY+ Srot", 21, GOLD);
+        TextView brandMark = text("A²  PRESENTS", 9, DIM);
+        brandMark.setLetterSpacing(0.18f);
+        brandMark.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        brand.addView(brandMark);
+        TextView name = text("AY+ Srot", 23, TEXT);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         brand.addView(name);
         top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(chip("Settings", v -> settings()));
+        TextView settingsButton = chip("⚙", v -> settings());
+        settingsButton.setTextSize(18);
+        settingsButton.setContentDescription("Settings");
+        settingsButton.setPadding(dp(13), dp(7), dp(13), dp(7));
+        top.addView(settingsButton);
         header.addView(top);
 
         query = new EditText(this);
@@ -469,8 +480,8 @@ public final class MainActivity extends Activity {
         query.setTextColor(TEXT);
         query.setHintTextColor(DIM);
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        query.setBackground(shape(CARD, 24));
-        query.setPadding(dp(18), dp(11), dp(18), dp(11));
+        query.setBackground(shape(Color.rgb(23, 24, 28), 14));
+        query.setPadding(dp(16), dp(10), dp(16), dp(10));
         query.setOnEditorActionListener((v, action, event) -> {
             String q = query.getText().toString().trim();
             if (!q.isEmpty()) search(q);
@@ -527,7 +538,7 @@ public final class MainActivity extends Activity {
         closeButton.setMinWidth(dp(48));
         closeButton.setMinHeight(dp(48));
         closeButton.setContentDescription("Close video");
-        closeButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
+        closeButton.setBackgroundColor(Color.TRANSPARENT);
         FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
         closeParams.setMargins(0, dp(10), dp(10), 0);
         playerStage.addView(closeButton, closeParams);
@@ -536,28 +547,30 @@ public final class MainActivity extends Activity {
                 closeButton.setVisibility(visibility == View.VISIBLE && !isInPictureInPictureMode()
                         ? View.VISIBLE : View.GONE));
         watch.addView(playerStage, new LinearLayout.LayoutParams(-1, videoHeight()));
-        nowTitle = text("", 17, TEXT);
+        nowTitle = text("", 19, TEXT);
+        nowTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         nowTitle.setMaxLines(2);
-        nowTitle.setPadding(dp(14), dp(10), dp(14), dp(2));
+        nowTitle.setPadding(dp(18), dp(14), dp(18), dp(4));
         watch.addView(nowTitle);
-        nowChannel = text("", 14, GOLD);
-        nowChannel.setTypeface(Typeface.DEFAULT_BOLD);
+        nowChannel = text("", 13, DIM);
+        nowChannel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         nowChannel.setSingleLine(true);
         nowChannel.setEllipsize(TextUtils.TruncateAt.END);
-        nowChannel.setPadding(dp(14), dp(2), dp(14), dp(2));
+        nowChannel.setPadding(dp(18), dp(2), dp(18), dp(2));
         nowChannel.setMinHeight(dp(48));
         nowChannel.setContentDescription("Open channel");
         nowChannel.setVisibility(View.GONE);
         nowChannel.setOnClickListener(v -> { if (current != null) openChannelOf(current.track); });
         watch.addView(nowChannel);
-        nowMeta = text("", 13, DIM);
+        nowMeta = text("", 12, DIM);
         nowMeta.setMaxLines(2);
         nowMeta.setEllipsize(TextUtils.TruncateAt.END);
-        nowMeta.setPadding(dp(14), 0, dp(14), dp(4));
+        nowMeta.setPadding(dp(18), dp(2), dp(18), dp(8));
         nowMeta.setVisibility(View.GONE);
         watch.addView(nowMeta);
         actions = new LinearLayout(this);
-        actions.setPadding(dp(10), dp(4), dp(10), dp(6));
+        actions.setPadding(dp(14), dp(6), dp(14), dp(10));
+        actions.setGravity(Gravity.CENTER_VERTICAL);
         followButton = addAction("Follow", v -> {
             if (current != null) { library.toggleFollow(current.track); labels(); }
         });
@@ -589,6 +602,8 @@ public final class MainActivity extends Activity {
         list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         list.setDividerHeight(dp(8));
         list.setClipToPadding(false);
+        list.setItemsCanFocus(false);
+        list.setFocusable(true);
         list.setPadding(dp(10), dp(4), dp(10), dp(8));
         list.setAdapter(adapter);
         list.setOnItemClickListener((p, v, i, id) -> rows.get(i).tap.run());
@@ -602,6 +617,8 @@ public final class MainActivity extends Activity {
         addTab("Explore", R.drawable.ic_compass, this::explore);
         addTab("Trending", R.drawable.ic_trending, this::trending);
         addTab("Library", R.drawable.ic_library, this::showLibrary);
+        tabs.setPadding(dp(8), dp(4), dp(8), dp(4));
+        tabs.setBackgroundColor(Color.rgb(13, 14, 17));
         selectTab(0);
         root.addView(tabs);
         setContentView(root);
@@ -609,6 +626,9 @@ public final class MainActivity extends Activity {
 
     private TextView addAction(String label, View.OnClickListener click) {
         TextView chip = chip(label, click);
+        chip.setTextSize(12);
+        chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        chip.setPadding(dp(12), dp(7), dp(12), dp(7));
         int res = actionIcon(label);
         if (res != 0) {
             android.graphics.drawable.Drawable d = getDrawable(res);
@@ -619,7 +639,7 @@ public final class MainActivity extends Activity {
             }
         }
         chip.setContentDescription(label);
-        chip.setMinHeight(dp(48));
+        chip.setMinHeight(dp(42));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.setMargins(dp(4), 0, dp(4), 0);
         actions.addView(chip, p);
@@ -667,13 +687,14 @@ public final class MainActivity extends Activity {
         tab.setGravity(Gravity.CENTER);
         tab.setFocusable(true);
         tab.setClickable(true);
-        tab.setMinimumHeight(dp(64));
+        tab.setMinimumHeight(dp(58));
         tab.setBackgroundResource(android.R.drawable.list_selector_background);
         tab.setContentDescription(label);
         tab.addView(iconView(iconRes, label, 22, DIM));
-        TextView caption = text(label, 11, DIM);
+        TextView caption = text(label, 10, DIM);
+        caption.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         caption.setGravity(Gravity.CENTER);
-        caption.setPadding(0, dp(3), 0, 0);
+        caption.setPadding(0, dp(4), 0, 0);
         tab.addView(caption);
         tab.setOnClickListener(v -> {
             selectTab(tabs.indexOfChild(tab));
@@ -709,11 +730,13 @@ public final class MainActivity extends Activity {
     }
 
     private TextView chip(String label, View.OnClickListener click) {
-        TextView t = text(label, 13, TEXT);
-        t.setPadding(dp(15), dp(9), dp(15), dp(9));
-        t.setMinHeight(dp(48));
+        TextView t = text(label, 12, TEXT);
+        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setPadding(dp(13), dp(8), dp(13), dp(8));
+        t.setMinHeight(dp(42));
+        t.setGravity(Gravity.CENTER);
         t.setFocusable(true);
-        t.setBackground(shape(CARD, 24));
+        t.setBackground(shape(Color.rgb(25, 26, 30), 16));
         t.setOnClickListener(click);
         return t;
     }
@@ -1282,7 +1305,8 @@ public final class MainActivity extends Activity {
                         others.add(candidate);
                     }
 
-                    List<Track> recommendations = others;
+                    List<Track> recommendations = io.github.aysrot.core.RecommendationRanker.rank(
+                            found.track, others, recentMusicSnapshot);
                     main.post(() -> {
                         if (mine != playRequest || browsing != listRequest) return;
                         related = recommendations;
@@ -1802,7 +1826,7 @@ public final class MainActivity extends Activity {
         autoplay.setChecked(library.autoplay());
         content.addView(autoplay);
         android.widget.CheckBox smartAutoplay = new android.widget.CheckBox(this);
-        smartAutoplay.setText("Smart Music Autoplay · similar songs");
+        smartAutoplay.setText("Smart Music Autoplay");
         smartAutoplay.setTextColor(TEXT);
         smartAutoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
         smartAutoplay.setChecked(library.smartAutoplay());
