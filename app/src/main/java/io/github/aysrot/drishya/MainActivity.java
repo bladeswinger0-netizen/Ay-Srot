@@ -473,7 +473,27 @@ public final class MainActivity extends Activity {
         name.setTypeface(Typeface.DEFAULT_BOLD);
         brand.addView(name);
         top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        top.addView(chip("Settings", v -> settings()));
+
+        // Minimal, accessible header action: no pill or decorative oval.
+        TextView settingsButton = text("SETTINGS", 11, GOLD);
+        settingsButton.setGravity(Gravity.CENTER);
+        settingsButton.setPadding(dp(14), 0, dp(4), 0);
+        settingsButton.setMinWidth(dp(76));
+        settingsButton.setMinHeight(dp(48));
+        settingsButton.setFocusable(true);
+        settingsButton.setClickable(true);
+        settingsButton.setContentDescription("Open settings");
+        settingsButton.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(Color.argb(38, 210, 184, 126)),
+                null, null));
+        settingsButton.setOnClickListener(v -> {
+            if (library == null) {
+                toast("Settings are not ready yet.");
+                return;
+            }
+            settings();
+        });
+        top.addView(settingsButton, new LinearLayout.LayoutParams(-2, dp(48)));
         header.addView(top);
 
         query = new EditText(this);
@@ -517,6 +537,8 @@ public final class MainActivity extends Activity {
             gear.setContentDescription("Playback settings");
             gear.setMinimumWidth(dp(48));
             gear.setMinimumHeight(dp(48));
+            gear.setClickable(true);
+            gear.setFocusable(true);
             gear.setOnClickListener(v -> choosePlaybackSettings());
         } else {
             // Defensive: only if the player layout ever lacks its gear. Still exactly one.
@@ -525,8 +547,13 @@ public final class MainActivity extends Activity {
             fallback.setContentDescription("Playback settings");
             fallback.setMinimumWidth(dp(48));
             fallback.setMinimumHeight(dp(48));
-            fallback.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
-            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(46), dp(46), Gravity.BOTTOM | Gravity.END);
+            fallback.setFocusable(true);
+            fallback.setClickable(true);
+            // Transparent at rest; only a restrained touch ripple, never an oval.
+            fallback.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Color.argb(48, 210, 184, 126)),
+                    null, null));
+            FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM | Gravity.END);
             fp.setMargins(0, 0, dp(12), dp(56));
             playerStage.addView(fallback, fp);
             fallback.setOnClickListener(v -> choosePlaybackSettings());
@@ -1735,12 +1762,21 @@ public final class MainActivity extends Activity {
         autoplay.setText(R.string.autoplay_next_video);
         autoplay.setTextColor(TEXT);
         autoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        autoplay.setMinHeight(dp(52));
+        autoplay.setPadding(dp(4), 0, dp(8), 0);
+        autoplay.setClickable(true);
+        autoplay.setFocusable(true);
         autoplay.setChecked(library.autoplay());
         content.addView(autoplay);
+
         android.widget.CheckBox smartAutoplay = new android.widget.CheckBox(this);
-        smartAutoplay.setText("Smart Music Autoplay · similar songs");
+        smartAutoplay.setText("Smart Music Autoplay");
         smartAutoplay.setTextColor(TEXT);
         smartAutoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
+        smartAutoplay.setMinHeight(dp(52));
+        smartAutoplay.setPadding(dp(4), 0, dp(8), 0);
+        smartAutoplay.setClickable(true);
+        smartAutoplay.setFocusable(true);
         smartAutoplay.setChecked(library.smartAutoplay());
         content.addView(smartAutoplay);
         TextView quality = text(getString(R.string.default_quality, qualityLabel(library.maxHeight())), 14, GOLD);
