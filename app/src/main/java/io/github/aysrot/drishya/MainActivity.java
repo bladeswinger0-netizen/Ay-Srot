@@ -584,7 +584,7 @@ public final class MainActivity extends Activity {
         closeButton.setMinWidth(dp(48));
         closeButton.setMinHeight(dp(48));
         closeButton.setContentDescription("Close video");
-        closeButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
+        closeButton.setBackground(null); // Clean standalone close icon; retain its 48dp touch target.
         FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
         closeParams.setMargins(0, dp(10), dp(10), 0);
         playerStage.addView(closeButton, closeParams);
