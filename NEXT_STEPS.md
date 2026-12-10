@@ -7,3 +7,26 @@
 5. Increment `versionCode` and update `versionName` for each subsequent public release.
 
 Do not merge this branch into `main` without explicit approval.
+
+6. Validate the Smart Mix session recovery change through GitHub Actions and physical Activity recreation while music is playing. Confirm the Mix list and upcoming queue restore, manual queue priority remains unchanged, and video autoplay remains independent.
+7. Extract the remaining Mix session lifecycle and playback feedback state from `MainActivity` into independently testable components.
+8. Expand recording identity using source metadata where available (artist/channel/album/duration), keeping title-only labels as weak evidence and never merging covers, remixes, live cuts or edits into one recording identity.
+9. Add discovery-source quality signals and controlled exploration so Smart Mix can balance relevance, freshness, channel diversity and user skips without overfitting title tokens.
+10. Add explicit skip/complete feedback signals with bounded local persistence and privacy-conscious retention; do not infer dislike from a single skip.
+11. Validate Smart Mix discovery cancellation and refill on-device: switch tracks while a search is running, disable Smart Music Autoplay during a refill, close the player during discovery, and verify no stale results repopulate the queue.
+12. Reconcile this v7 source snapshot with the latest `player-repair` branch before applying or pushing it; then run GitHub Actions Android debug/release builds and lint.
+
+## Next after Smart Mix Discovery Quality v8
+
+- Reconcile this incremental snapshot against the latest `player-repair` branch before applying or pushing.
+- Run GitHub Actions for Android debug/release compilation and lint.
+- On-device validate music session restoration, Smart Mix refill, manual queue precedence, and stale discovery cancellation.
+- Consider provider-specific query quality only after collecting explicit, bounded local diagnostics; do not silently treat popularity as relevance.
+
+## Next after Smart Mix Recommendation Intelligence v9
+
+- Reconcile this v9 increment with the latest `player-repair` branch before applying or pushing it.
+- Run GitHub Actions Android debug/release compilation and lint; resolve all failures before treating the batch as build-verified.
+- On-device validate artist/channel diversity, manual queue priority, Smart Music Autoplay default-on behaviour, and the separate video autoplay setting.
+- Evaluate freshness using reliable upload-date metadata only when available; do not let unknown dates or view counts distort musical relevance.
+- Investigate crossfade/gapless feasibility as a separate Media3 playback-engine change with explicit audio-focus, seek, pause, route-change and failure tests.

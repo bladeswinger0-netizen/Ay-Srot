@@ -33,6 +33,13 @@ public final class RecommendationRanker {
      */
     public static List<Track> rank(
             Track current, List<Track> candidates, Collection<String> excludedIds) {
+        return rank(current, candidates, excludedIds, null);
+    }
+
+    /** Ranks with optional local listening feedback while preserving stable discovery ties. */
+    public static List<Track> rank(Track current, List<Track> candidates,
+                                   Collection<String> excludedIds,
+                                   Map<String, SmartMixFeedback.Stats> feedback) {
         if (candidates == null || candidates.isEmpty()) return new ArrayList<>();
 
         Set<String> excluded = new HashSet<>();
@@ -48,42 +55,27 @@ public final class RecommendationRanker {
         Set<String> currentTitle = tokens(current == null ? "" : current.title);
         Set<String> currentArtist = tokens(current == null ? "" : current.artist);
         String currentChannel = current == null ? "" : current.channelId;
+        RecordingVariant currentVariant = RecordingVariant.of(current);
 
         Map<String, Scored> unique = new LinkedHashMap<>();
-        List<Set<String>> acceptedTitles = new ArrayList<>();
         int order = 0;
         for (Track candidate : candidates) {
             int discoveryOrder = order++;
             if (candidate == null || candidate.id == null || candidate.id.isEmpty()
-                    || excluded.contains(candidate.id) || unique.containsKey(candidate.id)) {
+                    || excluded.contains(candidate.id) || unique.containsKey(candidate.id)
+                    || !currentVariant.compatibleWith(RecordingVariant.of(candidate))) {
                 continue;
             }
 
-            Set<String> candidateTitle = tokens(candidate.title);
-
-            // Different video IDs and channels can still be the exact same song.
-            if (sameRecording(currentTitle, candidateTitle)) continue;
-
-            boolean duplicateTitle = false;
-            for (Set<String> accepted : acceptedTitles) {
-                if (sameRecording(accepted, candidateTitle)) {
-                    duplicateTitle = true;
-                    break;
-                }
-            }
-            if (duplicateTitle) continue;
-
-            // Artist overlap remains a useful relevance signal; title overlap
-            // independently rewards tracks related to the current song.
             double score = overlap(currentArtist, tokens(candidate.artist)) * 5.0
-                    + overlap(currentTitle, candidateTitle) * 2.0;
+                    + overlap(currentTitle, tokens(candidate.title)) * 2.0;
+            if (feedback != null) score += SmartMixFeedback.adjustment(feedback.get(candidate.id));
 
             if (!currentChannel.isEmpty() && currentChannel.equals(candidate.channelId)) {
                 score -= 0.35;
             }
 
             unique.put(candidate.id, new Scored(candidate, score, discoveryOrder));
-            acceptedTitles.add(candidateTitle);
         }
 
         List<Scored> scored = new ArrayList<>(unique.values());
@@ -94,23 +86,6 @@ public final class RecommendationRanker {
         List<Track> result = new ArrayList<>(scored.size());
         for (Scored item : scored) result.add(item.track);
         return result;
-    }
-
-    /**
-     * Detects alternate uploads of the same recording using meaningful title
-     * tokens. A high containment ratio catches short canonical titles even
-     * when another upload appends resolution, actors, or promotional wording.
-     */
-    private static boolean sameRecording(Set<String> left, Set<String> right) {
-        if (left.isEmpty() || right.isEmpty()) return false;
-
-        int common = 0;
-        for (String token : left) {
-            if (right.contains(token)) common++;
-        }
-
-        int union = left.size() + right.size() - common;
-        return common >= 2 && union > 0 && (double) common / union >= 0.80;
     }
 
     private static double overlap(Set<String> left, Set<String> right) {

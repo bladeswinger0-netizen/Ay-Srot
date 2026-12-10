@@ -670,6 +670,65 @@ public final class CoreTest {
         check(DiscoveryRanker.rankSearch("x", null).isEmpty(),
                 "discovery search handles null result lists");
 
+        // Smart Mix discovery probes are deterministic, useful and metadata-safe.
+        List<String> fullPlan = SmartMixDiscoveryPlan.queries(
+                new Track("planTrack0001", "Midnight City", "M83", 240));
+        check(fullPlan.size() == 5, "Smart Mix creates four complementary discovery probes");
+        check(fullPlan.get(0).equals("Midnight City M83"),
+                "Smart Mix starts with the precise title and artist query");
+        check(fullPlan.get(1).equals("Midnight City M83 similar songs"),
+                "Smart Mix broadens to a similar-songs query second");
+        check(fullPlan.get(2).equals("M83 songs")
+                        && fullPlan.get(3).equals("Midnight City")
+                        && fullPlan.get(4).equals("Midnight City related songs"),
+                "Smart Mix includes artist and title discovery fallbacks");
+        List<String> artistOnlyPlan = SmartMixDiscoveryPlan.queries(
+                new Track("planTrack0002", "", "M83", 240));
+        check(artistOnlyPlan.size() == 1 && artistOnlyPlan.get(0).equals("M83 songs"),
+                "Smart Mix handles artist-only metadata without empty probes");
+        List<String> titleOnlyPlan = SmartMixDiscoveryPlan.queries(
+                new Track("planTrack0003", "Midnight City", "", 240));
+        check(titleOnlyPlan.size() == 2 && titleOnlyPlan.get(0).equals("Midnight City"),
+                "Smart Mix handles title-only metadata");
+        check(SmartMixDiscoveryPlan.queries(null).isEmpty()
+                        && SmartMixDiscoveryPlan.queries(new Track("planTrack0004", "", "", 1)).isEmpty(),
+                "Smart Mix skips missing metadata safely");
+
+        // Smart discovery quality combines probe agreement, metadata confidence and channel diversity.
+        Track qualityCurrent = new Track("qualityCurrent01", "Midnight City", "M83", 240);
+        Track qualityAgreed = new Track("qualityAgreed01", "Midnight City", "M83", 240,
+                -1, "", "UC1234567890123456789012");
+        Track qualityOneProbe = new Track("qualityOneProbe1", "Midnight City live", "M83", 210,
+                -1, "", "UC1234567890123456789012");
+        Track qualityOtherChannel = new Track("qualityOtherCh01", "Midnight City cover", "Other", 200,
+                -1, "", "UC1234567890123456789013");
+        List<SmartDiscoveryQualityRanker.ProbeBatch> qualityProbes = Arrays.asList(
+                new SmartDiscoveryQualityRanker.ProbeBatch("Midnight City M83",
+                        Arrays.asList(qualityOneProbe, qualityAgreed, qualityOtherChannel)),
+                new SmartDiscoveryQualityRanker.ProbeBatch("M83 songs",
+                        Collections.singletonList(qualityAgreed)));
+        List<Track> qualityRanked = SmartDiscoveryQualityRanker.rank(qualityCurrent,
+                qualityProbes, Collections.<String>emptyList(), 10, 1);
+        check(qualityRanked.size() == 2,
+                "quality ranker deduplicates candidates and applies channel diversity");
+        check(qualityRanked.get(0).id.equals("qualityAgreed01"),
+                "independent probe agreement improves discovery confidence");
+        check(!qualityRanked.get(0).id.equals(qualityCurrent.id),
+                "quality ranker excludes the current track");
+        check(SmartDiscoveryQualityRanker.rank(qualityCurrent, null, null, 10, 2).isEmpty(),
+                "quality ranker handles missing probe batches");
+        check(SmartDiscoveryQualityRanker.rank(qualityCurrent, qualityProbes, null, 0, 2).isEmpty(),
+                "quality ranker respects zero result limit");
+        List<Track> repeatedProbe = SmartDiscoveryQualityRanker.rank(qualityCurrent,
+                Arrays.asList(
+                        new SmartDiscoveryQualityRanker.ProbeBatch("same query",
+                                Collections.singletonList(qualityAgreed)),
+                        new SmartDiscoveryQualityRanker.ProbeBatch(" SAME   QUERY ",
+                                Collections.singletonList(qualityAgreed))),
+                null, 10, 2);
+        check(repeatedProbe.size() == 1,
+                "repeated identical discovery queries do not manufacture corroboration");
+
         // Trending ranks known view counts first and preserves discovery order on ties.
         Track viewsLow = new Track("viewsLow0001", "Low", "A", 10, 50, "", "");
         Track viewsHigh = new Track("viewsHigh001", "High", "B", 10, 9000, "", "");
@@ -725,6 +784,179 @@ public final class CoreTest {
 
         check(RecommendationRanker.rank(playing, null, null).isEmpty(),
                 "ranker safely handles null candidate lists");
+
+        // Smart Mix feedback: one skip is weak evidence; repeated skips matter,
+        // and repeated completions can gently restore a previously skipped item.
+        Track feedbackA = new Track("feedbackTrackA", "Wait", "M83", 220);
+        Track feedbackB = new Track("feedbackTrackB", "Outro", "M83", 220);
+        Map<String, SmartMixFeedback.Stats> feedback = new HashMap<>();
+        feedback.put(feedbackA.id, new SmartMixFeedback.Stats(1, 0));
+        check(SmartMixFeedback.adjustment(feedback.get(feedbackA.id)) == 0.0,
+                "a single skip does not penalize a recommendation");
+        feedback.put(feedbackA.id, new SmartMixFeedback.Stats(4, 0));
+        feedback.put(feedbackB.id, new SmartMixFeedback.Stats(0, 5));
+        List<Track> learned = RecommendationRanker.rank(playing,
+                Arrays.asList(feedbackA, feedbackB), null, feedback);
+        check(learned.size() == 2 && learned.get(0).id.equals(feedbackB.id),
+                "repeated skips lower ranking while completions gently raise it");
+        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(100, 0)) == -3.0
+                        && SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 100)) == 1.0,
+                "feedback influence is capped against runaway learning");
+
+        // Recording-variant safety: reject only explicit contradictory version labels.
+        Track liveCut = new Track("liveCut000001", "Midnight City Live", "M83", 240);
+        Track studioCut = new Track("studioCut00001", "Midnight City Studio Version", "M83", 240);
+        Track slowedCut = new Track("slowedCut00001", "Midnight City Slowed + Reverb", "M83", 260);
+        Track spedCut = new Track("spedCut000001", "Midnight City Sped Up", "M83", 180);
+        Track instrumentalCut = new Track("instCut000001", "Midnight City Instrumental", "M83", 240);
+        Track vocalCut = new Track("vocalCut00001", "Midnight City With Vocals", "M83", 240);
+        List<Track> liveResults = RecommendationRanker.rank(liveCut,
+                Arrays.asList(studioCut, slowedCut, liveCut), null);
+        check(liveResults.size() == 1 && liveResults.get(0).id.equals("slowedCut00001"),
+                "variant ranker rejects explicit live-versus-studio mismatch only");
+        check(RecommendationRanker.rank(slowedCut, Collections.singletonList(spedCut), null).isEmpty(),
+                "variant ranker rejects slowed-versus-sped-up mismatch");
+        check(RecommendationRanker.rank(instrumentalCut,
+                Collections.singletonList(vocalCut), null).isEmpty(),
+                "variant ranker rejects instrumental-versus-vocal mismatch");
+        check(RecommendationRanker.rank(playing,
+                Collections.singletonList(new Track("unknownVariant1", "Midnight City", "M83", 240)), null).size() == 1,
+                "variant ranker treats unlabelled recordings as unknown, not conflicting");
+
+        // Smart Mix planner: bounded additions, manual priority, diversity and stale pruning.
+        String channelA = "UC1234567890123456789012";
+        String channelB = "UC2234567890123456789012";
+        Track mixA1 = new Track("mixArtistA001", "A one", "Artist A", 180, -1, "", channelA);
+        Track mixA2 = new Track("mixArtistA002", "A two", "Artist A", 180, -1, "", channelA);
+        Track mixA3 = new Track("mixArtistA003", "A three", "Artist A", 180, -1, "", channelA);
+        Track mixB1 = new Track("mixArtistB001", "B one", "Artist B", 180, -1, "", channelB);
+        Track manualMix = new Track("manualMix001", "Manual", "Artist M", 180);
+        List<Track> planned = new ArrayList<>();
+        int plannedCount = SmartMixPlanner.append(planned,
+                Arrays.asList(mixA1, mixA2, mixA3, mixB1, manualMix, mixA1),
+                playing, Collections.<String>emptyList(), Collections.singletonList(manualMix));
+        check(plannedCount == 3 && planned.size() == 3,
+                "Smart Mix planner adds only eligible unique candidates");
+        check(!planned.contains(manualMix), "Smart Mix planner preserves manual queue priority");
+        check(planned.contains(mixA1) && planned.contains(mixA2) && !planned.contains(mixA3),
+                "Smart Mix planner caps known channel repetition");
+        check(planned.contains(mixB1), "Smart Mix planner retains channel diversity");
+        String channelC = "UC3234567890123456789012";
+        String channelD = "UC4234567890123456789012";
+        Track sameArtistThird = new Track("sameArtistThird", "A three alt", "Artist A", 180,
+                -1, "", channelC);
+        Track differentArtist = new Track("differentArtist1", "Fresh artist", "Artist C", 180,
+                -1, "", channelD);
+        List<Track> artistBalanced = new ArrayList<>();
+        int artistBalancedCount = SmartMixPlanner.append(artistBalanced,
+                Arrays.asList(mixA1, mixA2, sameArtistThird, differentArtist),
+                playing, Collections.<String>emptyList(), null);
+        int artistACount = 0;
+        for (Track item : artistBalanced) if (item.artist.equals("Artist A")) artistACount++;
+        check(artistBalancedCount == 3 && artistBalanced.contains(differentArtist)
+                        && artistACount <= SmartMixPlanner.MAX_PER_ARTIST,
+                "Smart Mix caps known artist repetition when alternative artists exist");
+
+        List<Track> nextCandidates = new ArrayList<>(Arrays.asList(
+                alreadyPlayed, playing, mixA1, mixB1, manualMix));
+        Track nextMix = SmartMixPlanner.takeNext(nextCandidates, playing,
+                Collections.singletonList("playedtrack01"), Collections.singletonList(manualMix));
+        check(nextMix != null && nextMix.id.equals("mixArtistB001"),
+                "Smart Mix chooses the first eligible different-channel candidate");
+        check(nextCandidates.size() == 1 && nextCandidates.get(0).id.equals("mixArtistA001"),
+                "Smart Mix removes stale and manually queued candidates");
+        List<Track> artistNextCandidates = new ArrayList<>(Arrays.asList(mixA1,
+                new Track("sameArtistNext", "Another A", "Artist A", 180), differentArtist));
+        Track artistNext = SmartMixPlanner.takeNext(artistNextCandidates, mixA2,
+                Collections.<String>emptyList(), null);
+        check(artistNext != null && artistNext.id.equals(differentArtist.id),
+                "Smart Mix prefers a different known artist at the playback handoff");
+
+        List<Track> bounded = new ArrayList<>();
+        List<Track> manyCandidates = new ArrayList<>();
+        for (int i = 0; i < SmartMixPlanner.MAX_QUEUE_SIZE + 5; i++) {
+            manyCandidates.add(new Track("mixBound" + i, "Track " + i, "Artist " + i, 100));
+        }
+        check(SmartMixPlanner.append(bounded, manyCandidates, null, null, null)
+                        == SmartMixPlanner.MAX_QUEUE_SIZE,
+                "Smart Mix planner enforces its queue bound");
+
+        // SmartMixBrain is the single policy entry point used by playback paths.
+        Map<String, SmartMixFeedback.Stats> brainFeedback = new HashMap<>();
+        brainFeedback.put(mixA1.id, new SmartMixFeedback.Stats(5, 0));
+        brainFeedback.put(mixB1.id, new SmartMixFeedback.Stats(0, 5));
+        List<Track> brainRanked = SmartMixBrain.rank(playing,
+                Arrays.asList(mixA1, mixB1), Collections.<String>emptyList(), brainFeedback);
+        check(brainRanked.size() == 2 && brainRanked.get(0).id.equals(mixB1.id),
+                "Smart Mix brain applies feedback consistently to ranked fallback candidates");
+        List<Track> brainQueue = new ArrayList<>();
+        check(SmartMixBrain.refill(brainQueue, Arrays.asList(mixA1, mixB1), playing,
+                        Collections.<String>emptyList(), null, brainFeedback) == 2
+                        && brainQueue.get(0).id.equals(mixB1.id),
+                "Smart Mix brain applies the same feedback when refilling its queue");
+        check(SmartMixBrain.takeNext(brainQueue, playing,
+                        Collections.<String>emptyList(), null).id.equals(mixB1.id),
+                "Smart Mix brain centralizes automatic queue consumption");
+
+
+        // Completion callbacks may be delivered repeatedly; claim each item once.
+        PlaybackCompletionGuard completionGuard = new PlaybackCompletionGuard();
+        check(completionGuard.claim("completedTrack01"),
+                "completion guard claims the first ended media item");
+        check(!completionGuard.claim("completedTrack01"),
+                "completion guard rejects a duplicate completion callback");
+        check(completionGuard.claim("completedTrack02"),
+                "completion guard accepts a different media item");
+        completionGuard.reset();
+        check(completionGuard.claim("completedTrack02"),
+                "completion guard resets on a new media transition");
+        check(!completionGuard.claim(null) && !completionGuard.claim(" "),
+                "completion guard rejects empty media identities");
+
+        // Smart discovery coordinator: one in-flight request, bounded attempts,
+        // stale-result rejection, per-session deduplication and bounded output.
+        SmartDiscoveryCoordinator discovery = new SmartDiscoveryCoordinator();
+        SmartDiscoveryCoordinator.Request discoveryOne = discovery.begin();
+        check(discoveryOne != null && discoveryOne.attempt == 1 && discovery.inFlight(),
+                "discovery coordinator starts the first request");
+        check(discovery.begin() == null,
+                "discovery coordinator rejects overlapping requests");
+        List<Track> discoveryBatch = Arrays.asList(
+                new Track("discoveryA0001", "A", "Artist", 100),
+                new Track("discoveryA0001", "A duplicate", "Artist", 100),
+                null,
+                new Track("", "Invalid", "Artist", 100),
+                new Track("discoveryB0001", "B", "Artist", 100));
+        List<Track> acceptedDiscovery = discovery.complete(discoveryOne, discoveryBatch, 10);
+        check(acceptedDiscovery.size() == 2
+                        && acceptedDiscovery.get(0).id.equals("discoveryA0001")
+                        && acceptedDiscovery.get(1).id.equals("discoveryB0001"),
+                "discovery coordinator filters invalid and duplicate IDs in stable order");
+        check(discovery.rememberedCandidateCount() == 2 && !discovery.inFlight(),
+                "discovery coordinator remembers accepted IDs and releases request slot");
+        SmartDiscoveryCoordinator.Request discoveryTwo = discovery.begin();
+        check(discoveryTwo != null && discoveryTwo.attempt == 2,
+                "discovery coordinator permits the configured retry");
+        check(discovery.complete(discoveryTwo, Arrays.asList(
+                        new Track("discoveryA0001", "Repeated", "Artist", 100),
+                        new Track("discoveryC0001", "C", "Artist", 100)), 1).size() == 1,
+                "discovery coordinator deduplicates across attempts and enforces result limit");
+        check(discovery.begin() == null,
+                "discovery coordinator enforces its retry budget");
+        discovery.reset();
+        check(discovery.attempts() == 0 && discovery.rememberedCandidateCount() == 0,
+                "discovery reset clears attempt and candidate state");
+        SmartDiscoveryCoordinator.Request staleDiscovery = discovery.begin();
+        discovery.reset();
+        check(!discovery.isCurrent(staleDiscovery)
+                        && discovery.complete(staleDiscovery, discoveryBatch).isEmpty()
+                        && !discovery.fail(staleDiscovery),
+                "discovery coordinator rejects late completion after cancellation");
+        SmartDiscoveryCoordinator.Request failedDiscovery = discovery.begin();
+        check(discovery.fail(failedDiscovery) && !discovery.inFlight()
+                        && discovery.attempts() == 1,
+                "discovery failure releases the slot without resetting retry accounting");
+
         System.out.println("PASS " + checks + " checks" + (url != null ? " (with live Setu bridge)" : ""));
     }
 }

@@ -71,8 +71,8 @@ import io.github.aysrot.core.VideoSource;
 
 @UnstableApi
 public final class MainActivity extends Activity {
-    private static final int GOLD = Color.rgb(202, 174, 112), DIM = Color.rgb(151, 153, 160),
-            TEXT = Color.rgb(242, 241, 237), CARD = Color.rgb(21, 22, 26), LINE = Color.rgb(43, 44, 49);
+    private static final int GOLD = Color.rgb(210, 184, 126), DIM = Color.rgb(153, 148, 139),
+            TEXT = Color.rgb(244, 240, 231), CARD = Color.rgb(18, 17, 19), LINE = Color.rgb(54, 48, 39);
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService playbackWork = boundedExecutor(2, 4, "srot-playback");
@@ -86,9 +86,10 @@ public final class MainActivity extends Activity {
     private final Map<String, Boolean> preparedTracks = new ConcurrentHashMap<>();
     private final Set<String> preparingTracks = ConcurrentHashMap.newKeySet();
     private boolean musicSession;
-    private int smartDiscoveryGeneration;
-    private int smartRefillAttempts;
-    private boolean smartDiscoveryInFlight;
+    private final io.github.aysrot.core.PlaybackCompletionGuard completionGuard =
+            new io.github.aysrot.core.PlaybackCompletionGuard();
+    private final io.github.aysrot.core.SmartDiscoveryCoordinator smartDiscovery =
+            new io.github.aysrot.core.SmartDiscoveryCoordinator();
     private Library library;
 
     private final Runnable smartRefillTick = new Runnable() {
@@ -148,23 +149,19 @@ public final class MainActivity extends Activity {
             LinearLayout view = (LinearLayout) reuse;
             if (view == null) {
                 view = new LinearLayout(MainActivity.this);
-                view.setPadding(dp(10), dp(9), dp(14), dp(9));
-                view.setMinimumHeight(dp(90));
-                // ListView owns row taps. A focusable row can intercept them.
-                view.setFocusable(false);
-                view.setClickable(false);
-                view.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                view.setPadding(dp(10), dp(10), dp(12), dp(10));
+                view.setMinimumHeight(dp(88));
+                view.setFocusable(true);
                 view.setGravity(Gravity.CENTER_VERTICAL);
-                view.setBackground(shape(Color.rgb(17, 18, 22), 14));
+                view.setBackground(shape(Color.rgb(15, 14, 16), 16));
                 ImageView image = new ImageView(MainActivity.this);
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setBackground(shape(CARD, 12));
                 image.setClipToOutline(true);
-                view.addView(image, new LinearLayout.LayoutParams(dp(136), dp(77)));
+                view.addView(image, new LinearLayout.LayoutParams(dp(132), dp(74)));
                 LinearLayout words = column();
                 words.setPadding(dp(12), 0, 0, 0);
                 TextView title = text("", 15, TEXT);
-                title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 title.setMaxLines(2);
                 title.setEllipsize(TextUtils.TruncateAt.END);
                 words.addView(title);
@@ -175,7 +172,7 @@ public final class MainActivity extends Activity {
             ImageView image = (ImageView) view.getChildAt(0);
             if (row.thumbId != null) {
                 image.setVisibility(View.VISIBLE);
-                image.setLayoutParams(new LinearLayout.LayoutParams(dp(136), dp(77)));
+                image.setLayoutParams(new LinearLayout.LayoutParams(dp(132), dp(74)));
                 image.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 image.setPadding(0, 0, 0, 0);
                 image.clearColorFilter();
@@ -214,8 +211,14 @@ public final class MainActivity extends Activity {
 
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
-            if (state == Player.STATE_ENDED
-                    && (musicSession ? library.smartAutoplay() : library.autoplay())) next();
+            if (state == Player.STATE_ENDED && current != null
+                    && (!queue.isEmpty() || (library != null
+                    && (musicSession ? library.smartAutoplay() : library.autoplay())))
+                    && completionGuard.claim(current.track.id)) next(false);
+        }
+
+        @Override public void onMediaItemTransition(MediaItem mediaItem, int reason) {
+            completionGuard.reset();
         }
 
         @Override public void onIsPlayingChanged(boolean playing) {
@@ -328,6 +331,9 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         library = new Library(this);
         played.addAll(library.recentMusicIds());
+        musicSession = library.musicSession();
+        related.addAll(library.smartMixRelated());
+        smartQueue.addAll(library.smartMixQueue());
         queue.addAll(library.queueTracks());
         if (queue.size() > 200) {
             while (queue.size() > 200) queue.remove(queue.size() - 1);
@@ -392,6 +398,11 @@ public final class MainActivity extends Activity {
                             nowTitle.setText(found.track.title);
                             showMeta(found.track, snapshot);
                             labels();
+                            if (musicSession) {
+                                show("MORE LIKE THIS", cards(related, true),
+                                        related.isEmpty() ? "Restoring your Mix…" : "");
+                                prepareNext();
+                            }
                         });
                     } catch (ResolveException | RuntimeException e) {
                         main.post(() -> {
@@ -445,7 +456,7 @@ public final class MainActivity extends Activity {
 
     private void buildScreen() {
         root = column();
-        root.setBackgroundColor(Color.rgb(9, 10, 13));
+        root.setBackgroundColor(Color.rgb(8, 8, 9));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
                     insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
@@ -453,23 +464,16 @@ public final class MainActivity extends Activity {
         });
 
         header = column();
-        header.setPadding(dp(18), dp(14), dp(18), dp(10));
+        header.setPadding(dp(14), dp(10), dp(14), dp(6));
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout brand = column();
-        TextView brandMark = text("A²  PRESENTS", 9, DIM);
-        brandMark.setLetterSpacing(0.18f);
-        brandMark.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        brand.addView(brandMark);
-        TextView name = text("AY+ Srot", 23, TEXT);
+        brand.addView(text("A² PRESENTS", 10, DIM));
+        TextView name = text("AY+ Srot", 21, GOLD);
         name.setTypeface(Typeface.DEFAULT_BOLD);
         brand.addView(name);
         top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView settingsButton = chip("⚙", v -> settings());
-        settingsButton.setTextSize(18);
-        settingsButton.setContentDescription("Settings");
-        settingsButton.setPadding(dp(13), dp(7), dp(13), dp(7));
-        top.addView(settingsButton);
+        top.addView(chip("Settings", v -> settings()));
         header.addView(top);
 
         query = new EditText(this);
@@ -480,8 +484,8 @@ public final class MainActivity extends Activity {
         query.setTextColor(TEXT);
         query.setHintTextColor(DIM);
         query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
-        query.setBackground(shape(Color.rgb(23, 24, 28), 14));
-        query.setPadding(dp(16), dp(10), dp(16), dp(10));
+        query.setBackground(shape(CARD, 24));
+        query.setPadding(dp(18), dp(11), dp(18), dp(11));
         query.setOnEditorActionListener((v, action, event) -> {
             String q = query.getText().toString().trim();
             if (!q.isEmpty()) search(q);
@@ -538,7 +542,7 @@ public final class MainActivity extends Activity {
         closeButton.setMinWidth(dp(48));
         closeButton.setMinHeight(dp(48));
         closeButton.setContentDescription("Close video");
-        closeButton.setBackgroundColor(Color.TRANSPARENT);
+        closeButton.setBackground(shape(Color.argb(210, 12, 11, 18), 28));
         FrameLayout.LayoutParams closeParams = new FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP | Gravity.END);
         closeParams.setMargins(0, dp(10), dp(10), 0);
         playerStage.addView(closeButton, closeParams);
@@ -547,37 +551,35 @@ public final class MainActivity extends Activity {
                 closeButton.setVisibility(visibility == View.VISIBLE && !isInPictureInPictureMode()
                         ? View.VISIBLE : View.GONE));
         watch.addView(playerStage, new LinearLayout.LayoutParams(-1, videoHeight()));
-        nowTitle = text("", 19, TEXT);
-        nowTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        nowTitle = text("", 17, TEXT);
         nowTitle.setMaxLines(2);
-        nowTitle.setPadding(dp(18), dp(14), dp(18), dp(4));
+        nowTitle.setPadding(dp(14), dp(10), dp(14), dp(2));
         watch.addView(nowTitle);
-        nowChannel = text("", 13, DIM);
-        nowChannel.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        nowChannel = text("", 14, GOLD);
+        nowChannel.setTypeface(Typeface.DEFAULT_BOLD);
         nowChannel.setSingleLine(true);
         nowChannel.setEllipsize(TextUtils.TruncateAt.END);
-        nowChannel.setPadding(dp(18), dp(2), dp(18), dp(2));
+        nowChannel.setPadding(dp(14), dp(2), dp(14), dp(2));
         nowChannel.setMinHeight(dp(48));
         nowChannel.setContentDescription("Open channel");
         nowChannel.setVisibility(View.GONE);
         nowChannel.setOnClickListener(v -> { if (current != null) openChannelOf(current.track); });
         watch.addView(nowChannel);
-        nowMeta = text("", 12, DIM);
+        nowMeta = text("", 13, DIM);
         nowMeta.setMaxLines(2);
         nowMeta.setEllipsize(TextUtils.TruncateAt.END);
-        nowMeta.setPadding(dp(18), dp(2), dp(18), dp(8));
+        nowMeta.setPadding(dp(14), 0, dp(14), dp(4));
         nowMeta.setVisibility(View.GONE);
         watch.addView(nowMeta);
         actions = new LinearLayout(this);
-        actions.setPadding(dp(14), dp(6), dp(14), dp(10));
-        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.setPadding(dp(10), dp(4), dp(10), dp(6));
         followButton = addAction("Follow", v -> {
             if (current != null) { library.toggleFollow(current.track); labels(); }
         });
         saveButton = addAction("Save", v -> {
             if (current != null) { library.toggleSaved(current.track); labels(); }
         });
-        addAction("Next", v -> next());
+        addAction("Next", v -> next(true));
         addAction("Pop out", v -> {
             if (current != null) enterPictureInPictureMode(pipParams());
         });
@@ -602,8 +604,6 @@ public final class MainActivity extends Activity {
         list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         list.setDividerHeight(dp(8));
         list.setClipToPadding(false);
-        list.setItemsCanFocus(false);
-        list.setFocusable(true);
         list.setPadding(dp(10), dp(4), dp(10), dp(8));
         list.setAdapter(adapter);
         list.setOnItemClickListener((p, v, i, id) -> rows.get(i).tap.run());
@@ -617,8 +617,6 @@ public final class MainActivity extends Activity {
         addTab("Explore", R.drawable.ic_compass, this::explore);
         addTab("Trending", R.drawable.ic_trending, this::trending);
         addTab("Library", R.drawable.ic_library, this::showLibrary);
-        tabs.setPadding(dp(8), dp(4), dp(8), dp(4));
-        tabs.setBackgroundColor(Color.rgb(13, 14, 17));
         selectTab(0);
         root.addView(tabs);
         setContentView(root);
@@ -626,9 +624,6 @@ public final class MainActivity extends Activity {
 
     private TextView addAction(String label, View.OnClickListener click) {
         TextView chip = chip(label, click);
-        chip.setTextSize(12);
-        chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        chip.setPadding(dp(12), dp(7), dp(12), dp(7));
         int res = actionIcon(label);
         if (res != 0) {
             android.graphics.drawable.Drawable d = getDrawable(res);
@@ -639,7 +634,7 @@ public final class MainActivity extends Activity {
             }
         }
         chip.setContentDescription(label);
-        chip.setMinHeight(dp(42));
+        chip.setMinHeight(dp(48));
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.setMargins(dp(4), 0, dp(4), 0);
         actions.addView(chip, p);
@@ -687,14 +682,13 @@ public final class MainActivity extends Activity {
         tab.setGravity(Gravity.CENTER);
         tab.setFocusable(true);
         tab.setClickable(true);
-        tab.setMinimumHeight(dp(58));
+        tab.setMinimumHeight(dp(64));
         tab.setBackgroundResource(android.R.drawable.list_selector_background);
         tab.setContentDescription(label);
         tab.addView(iconView(iconRes, label, 22, DIM));
-        TextView caption = text(label, 10, DIM);
-        caption.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        TextView caption = text(label, 11, DIM);
         caption.setGravity(Gravity.CENTER);
-        caption.setPadding(0, dp(4), 0, 0);
+        caption.setPadding(0, dp(3), 0, 0);
         tab.addView(caption);
         tab.setOnClickListener(v -> {
             selectTab(tabs.indexOfChild(tab));
@@ -730,13 +724,11 @@ public final class MainActivity extends Activity {
     }
 
     private TextView chip(String label, View.OnClickListener click) {
-        TextView t = text(label, 12, TEXT);
-        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        t.setPadding(dp(13), dp(8), dp(13), dp(8));
-        t.setMinHeight(dp(42));
-        t.setGravity(Gravity.CENTER);
+        TextView t = text(label, 13, TEXT);
+        t.setPadding(dp(15), dp(9), dp(15), dp(9));
+        t.setMinHeight(dp(48));
         t.setFocusable(true);
-        t.setBackground(shape(Color.rgb(25, 26, 30), 16));
+        t.setBackground(shape(CARD, 24));
         t.setOnClickListener(click);
         return t;
     }
@@ -1206,11 +1198,20 @@ public final class MainActivity extends Activity {
     private void open(Track t, boolean music, boolean automatic) {
         rememberCurrentMusicTrack();
         main.removeCallbacks(smartRefillTick);
-        ++smartDiscoveryGeneration;
-        smartDiscoveryInFlight = false;
-        smartRefillAttempts = 0;
+        smartDiscovery.reset();
         musicSession = music;
-        if (!automatic) smartQueue.clear();
+        library.musicSession(music);
+        if (!automatic) {
+            smartQueue.clear();
+            related.clear();
+        }
+        if (!music) {
+            smartQueue.clear();
+            related.clear();
+            library.clearSmartMix();
+        } else {
+            saveSmartMixState();
+        }
         remember();
         int mine = ++playRequest;
         int browsing = ++listRequest;
@@ -1246,53 +1247,21 @@ public final class MainActivity extends Activity {
                     });
 
                     List<Track> more = new ArrayList<>();
-                    String relatedQuery = (found.track.title + " " + found.track.artist).trim();
-
-                    try {
-                        List<Track> initial = engine.search(relatedQuery, 20);
-                        if (initial != null) more.addAll(initial);
-                    } catch (ResolveException ignored) {
-                        // A recommendation failure must never interrupt successful playback.
-                    }
-
-                    if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) < 8
-                            && !found.track.artist.isEmpty()) {
+                    // Probe precise and broadened queries in a stable order. Discovery is
+                    // best-effort: an unavailable probe never interrupts playback.
+                    for (String discoveryQuery :
+                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(found.track)) {
+                        if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) >= 12
+                                || more.size() >= 60) break;
                         try {
-                            List<Track> fallback = engine.search(found.track.title, 20);
-                            if (fallback != null) more.addAll(fallback);
-                        } catch (ResolveException ignored) {
-                            // Keep playback independent from recommendation discovery.
-                        }
-                    }
-
-                    if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) < 8) {
-                        try {
-                            String discoveryQuery =
-                                    (found.track.title + " " + found.track.artist + " similar songs").trim();
-                            List<Track> supplemental = engine.search(discoveryQuery, 20);
-                            if (supplemental != null) {
-                                for (Track candidate : supplemental) {
-                                    if (more.size() >= 20) break;
-                                    if (candidate != null) more.add(candidate);
+                            List<Track> batch = engine.search(discoveryQuery, 20);
+                            if (batch != null) {
+                                for (Track candidate : batch) {
+                                    if (candidate != null && more.size() < 60) more.add(candidate);
                                 }
                             }
                         } catch (ResolveException ignored) {
-                            // Supplementary discovery is optional.
-                        }
-                    }
-
-                    if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) < 4) {
-                        try {
-                            String alternateQuery = (found.track.title + " related songs").trim();
-                            List<Track> alternate = engine.search(alternateQuery, 20);
-                            if (alternate != null) {
-                                for (Track candidate : alternate) {
-                                    if (more.size() >= 40) break;
-                                    if (candidate != null) more.add(candidate);
-                                }
-                            }
-                        } catch (ResolveException ignored) {
-                            // Last-chance discovery must never interrupt playback.
+                            // A recommendation failure must never interrupt successful playback.
                         }
                     }
 
@@ -1305,12 +1274,12 @@ public final class MainActivity extends Activity {
                         others.add(candidate);
                     }
 
-                    List<Track> recommendations = io.github.aysrot.core.RecommendationRanker.rank(
-                            found.track, others, recentMusicSnapshot);
+                    List<Track> recommendations = others;
                     main.post(() -> {
                         if (mine != playRequest || browsing != listRequest) return;
                         related = recommendations;
                         if (musicSession && library.smartAutoplay()) addSmartTracks(recommendations);
+                        saveSmartMixState();
                         prepareNext();
                         show("MORE LIKE THIS", cards(recommendations, musicSession),
                                 recommendations.isEmpty() ? "No related videos found." : "");
@@ -1384,122 +1353,92 @@ public final class MainActivity extends Activity {
         return count;
     }
 
+    private void saveSmartMixState() {
+        if (library == null) return;
+        if (!musicSession) {
+            library.clearSmartMix();
+            return;
+        }
+        library.musicSession(true);
+        library.smartMixState(related, smartQueue);
+    }
+
     private void replenishSmartQueue() {
         if (destroyed || !musicSession || library == null || !library.smartAutoplay()
-                || current == null || smartQueue.size() > 5
-                || smartDiscoveryInFlight || smartRefillAttempts >= 2) return;
+                || current == null || smartQueue.size() > 5) return;
 
-        final int generation = smartDiscoveryGeneration;
+        final io.github.aysrot.core.SmartDiscoveryCoordinator.Request request =
+                smartDiscovery.begin();
+        if (request == null) return;
+
         final int playbackRequest = playRequest;
-        final String trackId = current.track.id;
-        final String title = current.track.title;
-        final String artist = current.track.artist;
+        final Track sourceTrack = current.track;
+        final String trackId = sourceTrack.id;
         final List<String> recentSnapshot = new ArrayList<>(played);
-        smartDiscoveryInFlight = true;
-        smartRefillAttempts++;
 
         try {
             browseWork.execute(() -> {
+                List<io.github.aysrot.core.SmartDiscoveryQualityRanker.ProbeBatch> probes =
+                        new ArrayList<>();
                 List<Track> discovered = new ArrayList<>();
                 try (SrotEngine.Lease lease = app().acquireEngine()) {
                     SrotEngine engine = lease.engine();
-                    String queryText = (title + " " + artist + " similar songs").trim();
-                    List<Track> first = engine.search(queryText, 20);
-                    if (first != null) discovered.addAll(first);
-
-                    List<String> seen = new ArrayList<>(recentSnapshot);
-                    seen.add(trackId);
-                    List<Track> fresh = new ArrayList<>();
-                    for (Track candidate : discovered) {
-                        if (candidate == null || candidate.id == null || candidate.id.isEmpty()
-                                || seen.contains(candidate.id)) continue;
-                        seen.add(candidate.id);
-                        fresh.add(candidate);
-                    }
-
-                    if (fresh.size() < 8) {
-                        String fallbackQuery = !artist.isEmpty()
-                                ? artist + " songs" : title + " songs";
-                        List<Track> fallback = engine.search(fallbackQuery, 20);
-                        if (fallback != null) {
-                            for (Track candidate : fallback) {
-                                if (candidate == null || candidate.id == null
-                                        || candidate.id.isEmpty() || seen.contains(candidate.id)) continue;
-                                seen.add(candidate.id);
-                                fresh.add(candidate);
-                                if (fresh.size() >= 20) break;
+                    List<String> excluded = new ArrayList<>(recentSnapshot);
+                    excluded.add(trackId);
+                    for (String discoveryQuery :
+                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(sourceTrack)) {
+                        try {
+                            List<Track> batch = engine.search(discoveryQuery, 20);
+                            if (batch == null || batch.isEmpty()) continue;
+                            List<Track> eligible = new ArrayList<>();
+                            for (Track candidate : batch) {
+                                if (candidate == null || candidate.id == null || candidate.id.isEmpty()
+                                        || excluded.contains(candidate.id)) continue;
+                                eligible.add(candidate);
                             }
+                            if (!eligible.isEmpty()) {
+                                probes.add(new io.github.aysrot.core.SmartDiscoveryQualityRanker.ProbeBatch(
+                                        discoveryQuery, eligible));
+                            }
+                        } catch (ResolveException ignored) {
+                            // A failed probe does not suppress the remaining discovery paths.
                         }
                     }
-                    discovered = fresh;
+                    discovered = io.github.aysrot.core.SmartDiscoveryQualityRanker.rank(
+                            sourceTrack, probes, recentSnapshot, 24, 2);
                 } catch (ResolveException | RuntimeException ignored) {
-                    // Refill is optional; current playback must continue uninterrupted.
+                    // Discovery is optional; current playback continues uninterrupted.
                 }
 
                 final List<Track> results = discovered;
                 main.post(() -> {
-                    if (generation != smartDiscoveryGeneration) return;
-                    smartDiscoveryInFlight = false;
+                    if (!smartDiscovery.isCurrent(request)) return;
+                    List<Track> fresh = smartDiscovery.complete(request, results, 24);
                     if (destroyed || playbackRequest != playRequest || current == null
                             || !trackId.equals(current.track.id) || !musicSession
-                            || !library.smartAutoplay()) return;
-                    for (Track candidate : results) {
-                        if (candidate == null || candidate.id == null || candidate.id.isEmpty()) continue;
-                        boolean exists = false;
-                        for (Track item : related) {
-                            if (candidate.id.equals(item.id)) { exists = true; break; }
-                        }
-                        if (!exists && related.size() < 40) related.add(candidate);
+                            || library == null || !library.smartAutoplay()) return;
+                    for (Track candidate : fresh) {
+                        if (related.size() >= 40) break;
+                        related.add(candidate);
                     }
-                    addSmartTracks(results);
+                    addSmartTracks(fresh);
+                    saveSmartMixState();
                 });
             });
         } catch (RejectedExecutionException ignored) {
-            if (generation == smartDiscoveryGeneration) smartDiscoveryInFlight = false;
+            smartDiscovery.fail(request);
         }
     }
+
 
     private void addSmartTracks(List<Track> candidates) {
         if (candidates == null) return;
-        List<Track> ranked = io.github.aysrot.core.RecommendationRanker.rank(
-                current == null ? null : current.track, candidates, played);
-        for (Track candidate : ranked) {
-            if (smartQueue.size() >= 20) break;
-            if (candidate == null || candidate.id == null || candidate.id.isEmpty()
-                    || (current != null && candidate.id.equals(current.track.id))
-                    || played.contains(candidate.id)) continue;
-
-            boolean duplicate = false;
-            for (Track item : smartQueue) {
-                if (candidate.id.equals(item.id)) {
-                    duplicate = true;
-                    break;
-                }
-            }
-            if (!duplicate) {
-                for (Track item : queue) {
-                    if (candidate.id.equals(item.id)) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-            }
-            if (duplicate) continue;
-
-            // Keep at most two recommendations from a known channel.
-            if (!candidate.channelId.isEmpty()) {
-                int channelCount = 0;
-                for (Track item : smartQueue) {
-                    if (candidate.channelId.equals(item.channelId)) channelCount++;
-                }
-                if (channelCount >= 2) continue;
-            }
-
-            smartQueue.add(candidate);
-        }
+        io.github.aysrot.core.SmartMixBrain.refill(
+                smartQueue, candidates, current == null ? null : current.track,
+                played, queue, library == null ? null : library.smartFeedback());
+        saveSmartMixState();
         prepareNext();
     }
-
 
     /**
      * Resolve the most likely next item off the UI thread.
@@ -1533,8 +1472,9 @@ public final class MainActivity extends Activity {
         // Finally, use the ranked related list when autoplay is enabled.
         if (candidate == null
                 && (musicSession ? library.smartAutoplay() : library.autoplay())) {
-            List<Track> ranked = io.github.aysrot.core.RecommendationRanker.rank(
-                    current.track, related, played);
+            List<Track> ranked = io.github.aysrot.core.SmartMixBrain.rank(
+                    current.track, related, played,
+                    library == null ? null : library.smartFeedback());
             for (Track item : ranked) {
                 if (item != null && item.id != null && !item.id.isEmpty()
                         && !item.id.equals(current.track.id)) {
@@ -1583,74 +1523,43 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void next() {
+    private void next(boolean userSkip) {
+        if (musicSession && current != null && library != null) {
+            boolean nearCompletion = !userSkip;
+            if (userSkip && player != null && current.track.durationSeconds > 0) {
+                long durationMs = current.track.durationSeconds * 1000L;
+                nearCompletion = player.getCurrentPosition() >= (durationMs * 8L / 10L);
+            }
+            library.recordSmartFeedback(current.track.id, nearCompletion);
+        }
         // Explicitly queued tracks always take priority.
         Track pick = queue.isEmpty() ? null : queue.remove(0);
+        boolean smartQueueChanged = false;
         if (pick != null && pick.id != null) {
             for (int i = smartQueue.size() - 1; i >= 0; i--) {
                 Track queued = smartQueue.get(i);
                 if (queued != null && pick.id.equals(queued.id)) {
                     smartQueue.remove(i);
+                    smartQueueChanged = true;
                 }
             }
         }
         saveQueue();
+        if (smartQueueChanged) saveSmartMixState();
 
         if (pick == null && musicSession && library.smartAutoplay()) {
             if (smartQueue.size() <= 5) addSmartTracks(related);
-
-            int differentChannelIndex = -1;
-            int sameChannelIndex = -1;
-
-            for (int i = 0; i < smartQueue.size();) {
-                Track candidate = smartQueue.get(i);
-
-                boolean invalid = candidate == null || candidate.id == null
-                        || candidate.id.isEmpty()
-                        || played.contains(candidate.id)
-                        || (current != null && candidate.id.equals(current.track.id));
-
-                boolean manuallyQueued = false;
-                if (!invalid) {
-                    for (Track queued : queue) {
-                        if (candidate.id.equals(queued.id)) {
-                            manuallyQueued = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (invalid || manuallyQueued) {
-                    smartQueue.remove(i);
-                    continue;
-                }
-
-                boolean sameChannel = current != null
-                        && !current.track.channelId.isEmpty()
-                        && !candidate.channelId.isEmpty()
-                        && candidate.channelId.equals(current.track.channelId);
-
-                if (sameChannel) {
-                    if (sameChannelIndex < 0) sameChannelIndex = i;
-                } else {
-                    differentChannelIndex = i;
-                    break;
-                }
-                i++;
-            }
-
-            int selectedIndex = differentChannelIndex >= 0
-                    ? differentChannelIndex : sameChannelIndex;
-
-            if (selectedIndex >= 0) {
-                pick = smartQueue.remove(selectedIndex);
-            }
+            int before = smartQueue.size();
+            pick = io.github.aysrot.core.SmartMixBrain.takeNext(
+                    smartQueue, current == null ? null : current.track, played, queue);
+            if (pick != null || smartQueue.size() != before) saveSmartMixState();
         }
 
         if (pick == null
                 && (musicSession ? library.smartAutoplay() : library.autoplay())) {
-            List<Track> rankedRelated = io.github.aysrot.core.RecommendationRanker.rank(
-                    current == null ? null : current.track, related, played);
+            List<Track> rankedRelated = io.github.aysrot.core.SmartMixBrain.rank(
+                    current == null ? null : current.track, related, played,
+                    library == null ? null : library.smartFeedback());
             for (Track t : rankedRelated) {
                 if (t.id != null && !played.contains(t.id)
                         && (current == null || !t.id.equals(current.track.id))) {
@@ -1667,10 +1576,13 @@ public final class MainActivity extends Activity {
     private void close() {
         if (fullscreen) setFullscreen(false);
         main.removeCallbacks(smartRefillTick);
-        ++smartDiscoveryGeneration;
-        smartDiscoveryInFlight = false;
+        smartDiscovery.reset();
         rememberCurrentMusicTrack();
         remember();
+        musicSession = false;
+        smartQueue.clear();
+        related.clear();
+        library.clearSmartMix();
         ++playRequest;
         preparedTracks.clear();
         preparingTracks.clear();
@@ -1826,7 +1738,7 @@ public final class MainActivity extends Activity {
         autoplay.setChecked(library.autoplay());
         content.addView(autoplay);
         android.widget.CheckBox smartAutoplay = new android.widget.CheckBox(this);
-        smartAutoplay.setText("Smart Music Autoplay");
+        smartAutoplay.setText("Smart Music Autoplay · similar songs");
         smartAutoplay.setTextColor(TEXT);
         smartAutoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
         smartAutoplay.setChecked(library.smartAutoplay());

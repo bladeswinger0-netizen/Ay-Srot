@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright © 2026 A² presents.
+package io.github.aysrot.core;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.Locale;
+
+/**
+ * Combines independent discovery probes using relevance, corroboration and metadata
+ * confidence. It deliberately avoids popularity as a proxy for musical relevance.
+ */
+public final class SmartDiscoveryQualityRanker {
+    private SmartDiscoveryQualityRanker() {}
+
+    /** One query and the provider results returned for that query. */
+    public static final class ProbeBatch {
+        public final String query;
+        public final List<Track> tracks;
+
+        public ProbeBatch(String query, List<Track> tracks) {
+            this.query = query == null ? "" : query;
+            this.tracks = tracks == null ? new ArrayList<>() : new ArrayList<>(tracks);
+        }
+    }
+
+    /** Rank unique candidates; unknown channel IDs do not consume diversity slots. */
+    public static List<Track> rank(Track current, List<ProbeBatch> probes,
+                                   Collection<String> excludedIds, int limit,
+                                   int maxPerChannel) {
+        if (probes == null || probes.isEmpty() || limit <= 0) return new ArrayList<>();
+
+        Set<String> excluded = new HashSet<>();
+        if (excludedIds != null) for (String id : excludedIds) {
+            if (id != null && !id.trim().isEmpty()) excluded.add(id);
+        }
+        if (current != null && current.id != null) excluded.add(current.id);
+
+        Map<String, Score> scores = new LinkedHashMap<>();
+        int order = 0;
+        for (ProbeBatch probe : probes) {
+            if (probe == null || probe.tracks.isEmpty()) continue;
+            List<Track> ranked = DiscoveryRanker.rankSearch(probe.query, probe.tracks);
+            int position = 0;
+            for (Track track : ranked) {
+                int rankPosition = position++;
+                if (track == null || track.id == null || track.id.trim().isEmpty()
+                        || excluded.contains(track.id)) continue;
+                Score score = scores.get(track.id);
+                if (score == null) {
+                    score = new Score(track, order++);
+                    scores.put(track.id, score);
+                }
+                // Best rank contributes most; independent probe agreement adds confidence.
+                score.relevance = Math.max(score.relevance, 1000.0 / (rankPosition + 1));
+                String probeKey = normalizeProbe(probe.query);
+                if (!probeKey.isEmpty()) score.probeKeys.add(probeKey);
+                score.metadata = Math.max(score.metadata, metadataConfidence(track));
+            }
+        }
+
+        List<Score> ranked = new ArrayList<>(scores.values());
+        ranked.sort(Comparator.comparingDouble(Score::value).reversed()
+                .thenComparingInt(item -> item.order));
+
+        List<Track> result = new ArrayList<>();
+        Map<String, Integer> channels = new HashMap<>();
+        int channelLimit = Math.max(1, maxPerChannel);
+        for (Score item : ranked) {
+            if (result.size() >= limit) break;
+            String channel = item.track.channelId;
+            if (channel != null && !channel.isEmpty()) {
+                int count = channels.containsKey(channel) ? channels.get(channel) : 0;
+                if (count >= channelLimit) continue;
+                channels.put(channel, count + 1);
+            }
+            result.add(item.track);
+        }
+        return result;
+    }
+
+    private static String normalizeProbe(String query) {
+        return query == null ? "" : query.trim().toLowerCase(Locale.ROOT)
+                .replaceAll("\\s+", " ");
+    }
+
+    private static double metadataConfidence(Track track) {
+        double score = 0.0;
+        if (track.title != null && !track.title.trim().isEmpty()) score += 1.0;
+        if (track.artist != null && !track.artist.trim().isEmpty()) score += 1.0;
+        if (track.durationSeconds > 0) score += 0.5;
+        if (track.channelId != null && !track.channelId.isEmpty()) score += 0.5;
+        return score;
+    }
+
+    private static final class Score {
+        final Track track;
+        final int order;
+        double relevance;
+        final Set<String> probeKeys = new HashSet<>();
+        double metadata;
+
+        Score(Track track, int order) { this.track = track; this.order = order; }
+
+        double value() {
+            return relevance + Math.min(3, Math.max(0, probeKeys.size() - 1)) * 45.0
+                    + Math.min(3.0, metadata) * 3.0;
+        }
+    }
+}

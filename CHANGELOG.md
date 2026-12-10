@@ -1,4 +1,34 @@
+## Smart Mix discovery engine
+- Added `SmartMixDiscoveryPlan` to produce deterministic, complementary search probes from available title/artist metadata.
+- Smart Mix now explores precise title+artist matches, similar-song results, artist catalog results and title-related results without issuing blank or duplicate probes.
+- Initial recommendations and queue refill use the same query plan; each probe is best-effort, so one unavailable search path does not interrupt playback or suppress the remaining paths.
+- Bounded discovery work per pass and added tests for full, artist-only, title-only and missing metadata.
+
 # Changelog
+
+## Smart Mix recording-variant intelligence
+- Added conservative title-based variant detection for live/studio, slowed/sped-up, instrumental/vocal, cover, remix, acoustic, karaoke, 8D and lo-fi labels.
+- Smart Mix ranking now rejects only explicit contradictory labels (live vs studio, slowed vs sped-up, instrumental vs vocal). Missing labels remain unknown and are not treated as a mismatch.
+- Added regression checks for explicit conflicts and unlabelled candidates so covers/remixes and other variants are not silently collapsed into an assumed original recording.
+
+## Playback completion guard
+- Added a pure Java completion guard that permits one automatic queue advance per ended media item.
+- Wired Media3 completion callbacks through the guard and reset it on media-item transitions to prevent duplicate next-track actions.
+- Added deterministic tests for duplicate callbacks, new media identities, reset behaviour and invalid IDs.
+
+
+## Smart Mix queue policy extraction
+- Added a dependency-free `SmartMixPlanner` in `core` to own candidate eligibility, bounded queue filling, duplicate exclusion, manual-queue priority, per-channel diversity, stale-entry pruning and next-item selection.
+- Routed Android Smart Mix queue filling and selection through the tested planner while keeping playback, persistence and discovery orchestration in the app layer.
+- Persist Smart Mix state when a manual queue item removes a duplicate from the automatic queue.
+- Added deterministic tests for manual priority, channel diversity, stale candidate removal and the 20-item queue bound.
+
+
+## Smart Mix session recovery foundation
+- Persist the active music-session flag, browsable related-track list, and upcoming Smart Mix queue independently from the user's manual queue.
+- Restore Smart Mix state when the Activity reconnects to an existing MediaSession, preserving the separate Smart Music Autoplay mode across Activity recreation.
+- Clear persisted Mix state when playback is explicitly closed or the user starts a non-music playback session.
+- Bound persisted Mix collections through the existing Library track-storage limit and preserve the existing local-only storage model.
 
 ## Player repair milestone (on top of c21d875)
 - Android player: exactly one settings gear (the player's own, bottom bar beside full screen) opening one menu with Quality, Playback speed and Autoplay. Removed the floating top-right gear.
@@ -21,3 +51,39 @@
 - Android channel uploads now use NewPipeExtractor through Dhara directly, without requiring Termux/Setu. Setu remains an optional backup and is still used for channel playlists.
 - Trending no longer displays the internal discovery disclaimer or repeats it as a status message; the feed uses a cleaner Trending Now heading and a user-facing empty state.
 - Default quality labels now use the same honest quality formatter as playback settings.
+
+## Smart Mix Learning v5
+
+- Added bounded, on-device listening feedback for Smart Mix candidates.
+- Explicit Next actions record a skip; completed playback records a completion.
+- A single skip is intentionally neutral. Repeated skips lower candidate relevance gradually, while repeated completions provide a small positive signal.
+- Feedback is persisted locally, capped at 100 recording IDs, and its ranking influence is bounded.
+- Both queue filling and the final related-track fallback use the same feedback-aware ranker.
+
+## Smart Mix Brain v6
+
+- Added a single core policy facade for Smart Mix ranking, refill, and automatic queue selection.
+- Routed MainActivity's Smart Mix decision paths through the facade.
+- Ensured prepared-next ranking uses the same local feedback as refill and final next-track selection.
+- Added deterministic regression coverage for policy consistency.
+
+## Smart Mix discovery lifecycle coordinator
+- Added `SmartDiscoveryCoordinator` as a dependency-free, thread-safe owner of discovery request generations, in-flight exclusion, bounded retry accounting, cancellation and per-session candidate deduplication.
+- Routed `MainActivity` refill orchestration through coordinator request tokens. Late results from cancelled generations are rejected; executor rejection releases the active slot without resetting the retry budget.
+- Kept search execution, Android main-thread delivery, playback-request validation, ranking and queue policy outside the coordinator so the core component remains deterministic and independently testable.
+- Added regression coverage for overlapping requests, stable candidate aggregation, invalid/duplicate IDs, result bounds, retry exhaustion, failure release and stale completion after reset.
+
+## Smart Mix Discovery Quality v8
+
+- Added `SmartDiscoveryQualityRanker` to aggregate per-query results using search relevance, cross-probe corroboration, metadata confidence, stable ordering, and known-channel diversity.
+- Integrated per-probe result batches into the Smart Mix refill path.
+- Fixed cross-probe evidence loss: repeated candidates are now retained across independent probe batches while current/recently played tracks remain excluded.
+- Added regression tests for corroboration, channel caps, current-track exclusion, null inputs, and zero result limits.
+
+## Smart Mix recommendation intelligence v9
+
+- Tightened discovery corroboration: only distinct normalized search queries contribute independent-probe confidence; repeating the same query with different whitespace/casing no longer manufactures agreement.
+- Metadata confidence now uses the strongest observed candidate metadata rather than accumulating the same fields repeatedly across duplicate probe results.
+- Added a bounded two-per-known-artist queue policy alongside the existing two-per-known-channel policy. Unknown/placeholder artist metadata does not consume an artist slot.
+- Improved automatic handoff to prefer a candidate that differs from the current track by both known artist and known channel, then fall back to either diversity signal without discarding eligible tracks.
+- Added deterministic regression coverage for duplicate-query corroboration, artist diversity and artist-aware next-item selection.

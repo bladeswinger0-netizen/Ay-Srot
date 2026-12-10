@@ -11,6 +11,10 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import io.github.aysrot.core.SmartMixFeedback;
 
 import io.github.aysrot.core.Track;
 
@@ -463,6 +467,78 @@ final class Library {
         recent.add(0, value);
         while (recent.size() > 100) recent.remove(recent.size() - 1);
         prefs.edit().putString("recent.music", new JSONArray(recent).toString()).apply();
+    }
+
+    // Smart Mix session state is local and bounded. Keep it separate from the
+    // user's explicit manual queue so Activity recreation cannot change priority.
+    boolean musicSession() { return prefs.getBoolean("music.session", false); }
+
+    void musicSession(boolean active) {
+        prefs.edit().putBoolean("music.session", active).apply();
+    }
+
+    List<Track> smartMixRelated() { return tracks("mix.related"); }
+
+    List<Track> smartMixQueue() { return tracks("mix.queue"); }
+
+    void smartMixState(List<Track> related, List<Track> upcoming) {
+        write("mix.related", related == null ? new ArrayList<>() : related);
+        write("mix.queue", upcoming == null ? new ArrayList<>() : upcoming);
+    }
+
+    void clearSmartMix() {
+        prefs.edit().remove("music.session").remove("mix.related").remove("mix.queue").apply();
+    }
+
+    /** Record explicit listening outcomes locally; retain at most 100 IDs. */
+    void recordSmartFeedback(String id, boolean completed) {
+        if (id == null || id.trim().isEmpty()) return;
+        String key = id.trim();
+        JSONObject all;
+        try {
+            all = new JSONObject(prefs.getString("mix.feedback", "{}"));
+        } catch (JSONException malformed) {
+            preserveMalformed("mix.feedback", prefs.getString("mix.feedback", "{}"));
+            all = new JSONObject();
+        }
+        JSONObject prior = all.optJSONObject(key);
+        int skips = prior == null ? 0 : Math.max(0, prior.optInt("skips", 0));
+        int completions = prior == null ? 0 : Math.max(0, prior.optInt("completions", 0));
+        if (completed) completions = Math.min(1000, completions + 1);
+        else skips = Math.min(1000, skips + 1);
+        try {
+            all.put(key, new JSONObject().put("skips", skips).put("completions", completions));
+            // Keep the updated ID and bound the remaining entries; JSON key iteration order is unspecified.
+            JSONObject bounded = new JSONObject();
+            bounded.put(key, all.get(key));
+            java.util.Iterator<String> names = all.keys();
+            while (names.hasNext() && bounded.length() < 100) {
+                String name = names.next();
+                if (!key.equals(name)) bounded.put(name, all.get(name));
+            }
+            prefs.edit().putString("mix.feedback", bounded.toString()).apply();
+        } catch (JSONException ignored) {
+            // Keep the previous feedback snapshot if serialization fails.
+        }
+    }
+
+    Map<String, SmartMixFeedback.Stats> smartFeedback() {
+        Map<String, SmartMixFeedback.Stats> out = new LinkedHashMap<>();
+        try {
+            JSONObject all = new JSONObject(prefs.getString("mix.feedback", "{}"));
+            java.util.Iterator<String> names = all.keys();
+            while (names.hasNext() && out.size() < 100) {
+                String id = names.next();
+                JSONObject value = all.optJSONObject(id);
+                if (value != null && !id.trim().isEmpty()) {
+                    out.put(id, new SmartMixFeedback.Stats(
+                            value.optInt("skips", 0), value.optInt("completions", 0)));
+                }
+            }
+        } catch (JSONException malformed) {
+            preserveMalformed("mix.feedback", prefs.getString("mix.feedback", "{}"));
+        }
+        return out;
     }
     // ---- recent searches (stored locally on this device) ----
 
