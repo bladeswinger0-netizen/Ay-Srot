@@ -154,7 +154,7 @@ public final class MainActivity extends Activity {
                 // ListView owns row gestures; rows must not capture focus.
                 view.setFocusable(false);
                 view.setFocusableInTouchMode(false);
-                view.setClickable(false);
+                view.setClickable(true);
                 view.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 view.setGravity(Gravity.CENTER_VERTICAL);
                 view.setBackground(shape(Color.rgb(15, 14, 16), 16));
@@ -173,6 +173,17 @@ public final class MainActivity extends Activity {
                 view.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
             }
             Row row = rows.get(i);
+
+            // Each recycled row owns its action; do not depend on ListView item callbacks.
+            view.setOnClickListener(v -> {
+                if (row.tap != null) row.tap.run();
+            });
+            view.setOnLongClickListener(v -> {
+                if (row.hold == null) return false;
+                row.hold.run();
+                return true;
+            });
+
             ImageView image = (ImageView) view.getChildAt(0);
             if (row.thumbId != null) {
                 image.setVisibility(View.VISIBLE);
@@ -640,15 +651,6 @@ public final class MainActivity extends Activity {
         list.setClickable(true);
         list.setPadding(dp(10), dp(4), dp(10), dp(8));
         list.setAdapter(adapter);
-        list.setOnItemClickListener((p, v, i, id) -> {
-            if (i < 0 || i >= rows.size()) return;
-            Runnable action = rows.get(i).tap;
-            if (action != null) action.run();
-        });
-        list.setOnItemLongClickListener((p, v, i, id) -> {
-            if (rows.get(i).hold != null) rows.get(i).hold.run();
-            return true;
-        });
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
 
         tabs = new LinearLayout(this);
