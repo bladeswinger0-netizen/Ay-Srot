@@ -1406,7 +1406,7 @@ public final class MainActivity extends Activity {
                     }
                     discovered = io.github.aysrot.core.SmartDiscoveryQualityRanker.rank(
                             sourceTrack, probes, recentSnapshot, 24, 2);
-                } catch (ResolveException | RuntimeException ignored) {
+                } catch (RuntimeException ignored) {
                     // Discovery is optional; current playback continues uninterrupted.
                 }
 
