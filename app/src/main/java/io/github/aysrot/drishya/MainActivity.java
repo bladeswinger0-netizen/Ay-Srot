@@ -151,7 +151,11 @@ public final class MainActivity extends Activity {
                 view = new LinearLayout(MainActivity.this);
                 view.setPadding(dp(10), dp(10), dp(12), dp(10));
                 view.setMinimumHeight(dp(88));
-                view.setFocusable(true);
+                // ListView owns row gestures; rows must not capture focus.
+                view.setFocusable(false);
+                view.setFocusableInTouchMode(false);
+                view.setClickable(false);
+                view.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
                 view.setGravity(Gravity.CENTER_VERTICAL);
                 view.setBackground(shape(Color.rgb(15, 14, 16), 16));
                 ImageView image = new ImageView(MainActivity.this);
@@ -631,9 +635,16 @@ public final class MainActivity extends Activity {
         list.setDivider(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
         list.setDividerHeight(dp(8));
         list.setClipToPadding(false);
+        list.setItemsCanFocus(false);
+        list.setFocusable(true);
+        list.setClickable(true);
         list.setPadding(dp(10), dp(4), dp(10), dp(8));
         list.setAdapter(adapter);
-        list.setOnItemClickListener((p, v, i, id) -> rows.get(i).tap.run());
+        list.setOnItemClickListener((p, v, i, id) -> {
+            if (i < 0 || i >= rows.size()) return;
+            Runnable action = rows.get(i).tap;
+            if (action != null) action.run();
+        });
         list.setOnItemLongClickListener((p, v, i, id) -> {
             if (rows.get(i).hold != null) rows.get(i).hold.run();
             return true;
