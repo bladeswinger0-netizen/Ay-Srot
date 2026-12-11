@@ -69,6 +69,7 @@ public final class RecommendationRanker {
 
             double score = overlap(currentArtist, tokens(candidate.artist)) * 5.0
                     + overlap(currentTitle, tokens(candidate.title)) * 2.0;
+            score += UploadFreshness.bonus(candidate.uploadDate);
             if (feedback != null) score += SmartMixFeedback.adjustment(feedback.get(candidate.id));
 
             if (!currentChannel.isEmpty() && currentChannel.equals(candidate.channelId)) {

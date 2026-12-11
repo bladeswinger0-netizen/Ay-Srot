@@ -785,6 +785,53 @@ public final class CoreTest {
         check(RecommendationRanker.rank(playing, null, null).isEmpty(),
                 "ranker safely handles null candidate lists");
 
+        // Upload freshness: strict dates, bounded influence, no popularity proxy.
+        java.time.LocalDate freshnessToday = java.time.LocalDate.of(2026, 12, 11);
+        check(UploadFreshness.bonus("2026-12-11", freshnessToday) == 0.25,
+                "today receives the maximum bounded freshness bonus");
+        check(UploadFreshness.bonus("2026-11-11", freshnessToday) == 0.25,
+                "uploads within thirty days receive the maximum bonus");
+        check(UploadFreshness.bonus("2026-09-12", freshnessToday) == 0.18,
+                "older recent uploads receive a smaller bonus");
+        check(UploadFreshness.bonus("2025-12-11", freshnessToday) == 0.06,
+                "uploads within one year receive only a small bonus");
+        check(UploadFreshness.bonus("2024-01-01", freshnessToday) == 0.0,
+                "old uploads receive no freshness bonus");
+        check(UploadFreshness.bonus("2 years ago", freshnessToday) == 0.0,
+                "relative date wording is ignored");
+        check(UploadFreshness.bonus("2026-02-30", freshnessToday) == 0.0,
+                "impossible calendar dates are rejected");
+        check(UploadFreshness.bonus("2026-12-12", freshnessToday) == 0.0,
+                "future upload dates are ignored");
+        check(UploadFreshness.bonus("", freshnessToday) == 0.0
+                        && UploadFreshness.bonus(null, freshnessToday) == 0.0,
+                "unknown dates remain neutral");
+
+        java.time.LocalDate rankingToday =
+                java.time.LocalDate.now(java.time.ZoneOffset.UTC);
+        Track oldPopular = new Track(
+                "oldpopular001", "Freshness comparison", "Unknown", 180,
+                Long.MAX_VALUE, rankingToday.minusDays(400).toString());
+        Track newUnknown = new Track(
+                "newunknown001", "Freshness comparison", "Unknown", 180,
+                1, rankingToday.minusDays(1).toString());
+        List<Track> freshnessRanked = RecommendationRanker.rank(
+                null, Arrays.asList(oldPopular, newUnknown), null);
+        check(freshnessRanked.size() == 2
+                        && freshnessRanked.get(0).id.equals("newunknown001"),
+                "freshness can break ties without using view counts");
+
+        Track olderRelevant = new Track(
+                "olderrelevant01", "Wait", "M83", 220, 0, "2025-12-11");
+        Track freshUnrelated = new Track(
+                "freshunrelated1", "Cooking tutorial", "Kitchen", 600,
+                Long.MAX_VALUE, "2026-12-10");
+        List<Track> relevanceFirst = RecommendationRanker.rank(
+                playing, Arrays.asList(freshUnrelated, olderRelevant), null);
+        check(relevanceFirst.size() == 2
+                        && relevanceFirst.get(0).id.equals("olderrelevant01"),
+                "freshness never outweighs strong artist relevance");
+
         // Smart Mix feedback: one skip is weak evidence; repeated skips matter,
         // and repeated completions can gently restore a previously skipped item.
         Track feedbackA = new Track("feedbackTrackA", "Wait", "M83", 220);
