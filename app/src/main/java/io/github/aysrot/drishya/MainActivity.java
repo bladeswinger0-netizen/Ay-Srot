@@ -58,6 +58,10 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.net.ConnectException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 
 import io.github.aysrot.core.AudioSource;
 import io.github.aysrot.core.Caption;
@@ -115,6 +119,8 @@ public final class MainActivity extends Activity {
     private final io.github.aysrot.core.PlaybackQueueTransaction<Track>
             pendingQueueTransaction = new io.github.aysrot.core.PlaybackQueueTransaction<>();
     private boolean retried, fullscreen, loop;
+    private int transientRetryCount;
+    private Runnable transientRetry;
     // Captions: index into current.captions, -1 = off. Sleep timer: pauses playback when it fires.
     private int captionIndex = -1;
     private long sleepEndsAt;
@@ -221,6 +227,26 @@ public final class MainActivity extends Activity {
         }
     };
 
+    private static boolean isTransientNetworkError(PlaybackException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof SocketTimeoutException
+                    || cause instanceof UnknownHostException
+                    || cause instanceof ConnectException
+                    || cause instanceof SocketException) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void cancelTransientRetry(boolean resetAttempts) {
+        if (transientRetry != null) {
+            main.removeCallbacks(transientRetry);
+            transientRetry = null;
+        }
+        if (resetAttempts) transientRetryCount = 0;
+    }
+
     private static boolean isExpiredStreamResponse(PlaybackException error) {
         for (Throwable cause = error; cause != null; cause = cause.getCause()) {
             if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
@@ -260,6 +286,32 @@ public final class MainActivity extends Activity {
         // Online links expire; fetch fresh ones once and carry on from the same moment.
         @Override public void onPlayerError(PlaybackException error) {
             if (current == null || player == null) return;
+
+            // One bounded retry for clearly transient network failures.
+            // Keep manual queue transactions pending until recovery completes.
+            if (isTransientNetworkError(error) && transientRetryCount < 1) {
+                transientRetryCount++;
+                final String id = current.track.id;
+                final long at = player.getCurrentPosition();
+                final int mine = playRequest;
+
+                cancelTransientRetry(false);
+                transientRetry = () -> {
+                    transientRetry = null;
+                    if (mine != playRequest || current == null || player == null
+                            || !id.equals(current.track.id)) return;
+
+                    if (play(at)) {
+                        confirmPendingQueuePlayback();
+                    } else {
+                        pendingQueueTransaction.cancel();
+                        status("Network recovery failed. Try another quality.");
+                    }
+                };
+                main.postDelayed(transientRetry, 1_200L);
+                status("Connection interrupted. Retrying once…");
+                return;
+            }
 
             // Only expired/forbidden stream URLs justify fetching a fresh stream.
             if (!isExpiredStreamResponse(error)) {
@@ -475,6 +527,7 @@ public final class MainActivity extends Activity {
         // Activity destruction must not stop the shared background playback session.
         MediaController.releaseFuture(controllerFuture);
         // Clear queued UI callbacks; request tokens reject results posted later by workers.
+        cancelTransientRetry(true);
         main.removeCallbacksAndMessages(null);
         playbackWork.shutdownNow();
         browseWork.shutdownNow();
@@ -1311,6 +1364,7 @@ public final class MainActivity extends Activity {
             saveSmartMixState();
         }
         remember();
+        cancelTransientRetry(true);
         int mine = ++playRequest;
         pendingQueueTransaction.cancel();
         int browsing = ++listRequest;
@@ -1770,6 +1824,7 @@ public final class MainActivity extends Activity {
         smartMix.queue().clear();
         smartMix.relatedTracks().clear();
         library.clearSmartMix();
+        cancelTransientRetry(true);
         ++playRequest;
         pendingQueueTransaction.cancel();
         preparedTracks.clear();
@@ -1836,6 +1891,7 @@ public final class MainActivity extends Activity {
         if (!current.sources.isEmpty()) { names.add("Audio only"); heights.add(0); }
         new AlertDialog.Builder(this).setTitle("Quality")
                 .setItems(names.toArray(new String[0]), (d, i) -> {
+                    cancelTransientRetry(true);
                     library.maxHeight(heights.get(i));
                     retried = false;
                     play(player.getCurrentPosition());
@@ -1856,6 +1912,7 @@ public final class MainActivity extends Activity {
         names.add("Off");
         for (Caption c : current.captions) names.add(c.name + (c.auto ? " (auto-generated)" : ""));
         new AlertDialog.Builder(this).setTitle("Captions").setItems(names.toArray(new String[0]), (d, which) -> {
+            cancelTransientRetry(true);
             captionIndex = which - 1;
             retried = false;
             play(player.getCurrentPosition());  // the caption is part of the media item, so reload at the same moment
