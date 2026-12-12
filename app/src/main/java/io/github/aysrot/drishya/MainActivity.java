@@ -408,6 +408,7 @@ public final class MainActivity extends Activity {
                 if (mine == playRequest && current != null
                         && id.equals(current.track.id)) {
                     clearTransientRecoveryStatus();
+                    pendingQueueTransaction.cancel();
                     status("Playback recovery is busy. Try another quality.");
                 }
             }
