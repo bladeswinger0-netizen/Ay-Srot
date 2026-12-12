@@ -1783,7 +1783,7 @@ public final class MainActivity extends Activity {
         content.addView(autoplay);
 
         android.widget.CheckBox smartAutoplay = new android.widget.CheckBox(this);
-        smartAutoplay.setText("Smart Music Autoplay");
+        smartAutoplay.setText(R.string.smart_music_autoplay);
         smartAutoplay.setTextColor(TEXT);
         smartAutoplay.setButtonTintList(android.content.res.ColorStateList.valueOf(GOLD));
         smartAutoplay.setMinHeight(dp(52));
@@ -1946,8 +1946,16 @@ public final class MainActivity extends Activity {
             h = player.getVideoSize().height;
         }
         double ratio = Math.max(0.42, Math.min(2.39, (double) w / h));
-        return new PictureInPictureParams.Builder()
-                .setAspectRatio(new android.util.Rational((int) Math.round(ratio * 1000), 1000)).build();
+        PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                .setAspectRatio(new android.util.Rational((int) Math.round(ratio * 1000), 1000));
+        // Keep PiP user-triggered via Pop out; do not enter automatically on app navigation.
+        if (android.os.Build.VERSION.SDK_INT >= 31) builder.setAutoEnterEnabled(false);
+        android.graphics.Rect sourceRect = new android.graphics.Rect();
+        if (playerStage != null && playerStage.getGlobalVisibleRect(sourceRect)
+                && sourceRect.width() > 0 && sourceRect.height() > 0) {
+            builder.setSourceRectHint(sourceRect);
+        }
+        return builder.build();
     }
 
     @Override

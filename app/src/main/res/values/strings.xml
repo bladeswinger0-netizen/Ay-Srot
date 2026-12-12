@@ -2,5 +2,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later; Copyright © 2026 A² presents. -->
 <resources>
     <string name="autoplay_next_video">Autoplay next video</string>
+    <string name="smart_music_autoplay">Smart Music Autoplay</string>
     <string name="default_quality">Default quality · %1$s</string>
 </resources>
