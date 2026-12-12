@@ -145,3 +145,12 @@ See `V26_CHANGELOG.md` for album-aware recording identity, explicit variant evid
 - Identity-based commits protect duplicate and reordered entries.
 - Matching Smart Mix entries are cleaned up only after successful automatic playback.
 - Added queue transaction regression tests.
+
+
+## V29 — Playback-confirmed queue transactions
+
+- Queue selections remain pending until Media3 confirms the matching item is actually playing.
+- Paused/prepared media, mismatched media IDs, stale request generations, and playback failures cannot consume queue entries.
+- First expired-stream recovery preserves the pending transaction; terminal recovery failures cancel it.
+- Quality and caption reloads retain the active transaction.
+- Added deterministic tests for confirmation, stale requests, cancellation, and automatic/manual metadata.

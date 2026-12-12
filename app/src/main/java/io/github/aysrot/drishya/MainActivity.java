@@ -112,6 +112,8 @@ public final class MainActivity extends Activity {
     private SmartMixIntent currentSmartMixIntent = SmartMixIntent.SIMILAR_TRACKS;
     // Browsing and playback are counted apart so one never cancels the other.
     private int listRequest, playRequest;
+    private final io.github.aysrot.core.PlaybackQueueTransaction<Track>
+            pendingQueueTransaction = new io.github.aysrot.core.PlaybackQueueTransaction<>();
     private boolean retried, fullscreen, loop;
     // Captions: index into current.captions, -1 = off. Sleep timer: pauses playback when it fires.
     private int captionIndex = -1;
@@ -239,6 +241,7 @@ public final class MainActivity extends Activity {
 
         @Override public void onMediaItemTransition(MediaItem mediaItem, int reason) {
             completionGuard.reset();
+            confirmPendingQueuePlayback();
         }
 
         @Override public void onIsPlayingChanged(boolean playing) {
@@ -251,6 +254,7 @@ public final class MainActivity extends Activity {
                 main.postDelayed(smartRefillTick, 15_000L);
             }
             if (!playing) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else confirmPendingQueuePlayback();
         }
 
         // Online links expire; fetch fresh ones once and carry on from the same moment.
@@ -259,11 +263,13 @@ public final class MainActivity extends Activity {
 
             // Only expired/forbidden stream URLs justify fetching a fresh stream.
             if (!isExpiredStreamResponse(error)) {
+                pendingQueueTransaction.cancel();
                 status("Playback failed. Try another quality.");
                 return;
             }
 
             if (retried) {
+                pendingQueueTransaction.cancel();
                 status("Stream link remains unavailable. Try another quality.");
                 return;
             }
@@ -286,12 +292,17 @@ public final class MainActivity extends Activity {
                                 if (mine != playRequest || current == null || player == null
                                         || !id.equals(current.track.id)) return;
                                 current = fresh;
-                                play(at);
+                                if (play(at)) {
+                                    confirmPendingQueuePlayback();
+                                } else {
+                                    pendingQueueTransaction.cancel();
+                                }
                             });
                         } catch (ResolveException e) {
                             main.post(() -> {
                                 if (mine == playRequest && current != null
                                         && id.equals(current.track.id)) {
+                                    pendingQueueTransaction.cancel();
                                     status(message(e));
                                 }
                             });
@@ -299,6 +310,7 @@ public final class MainActivity extends Activity {
                             main.post(() -> {
                                 if (mine == playRequest && current != null
                                         && id.equals(current.track.id)) {
+                                    pendingQueueTransaction.cancel();
                                     status("Could not refresh the stream. Try another quality.");
                                 }
                             });
@@ -455,6 +467,7 @@ public final class MainActivity extends Activity {
         smartLifecycle.invalidate();
         smartDiscovery.reset();
         ++playRequest;
+        pendingQueueTransaction.cancel();
         ++listRequest;
         if (player != null) {
             player.removeListener(listener);
@@ -1299,6 +1312,7 @@ public final class MainActivity extends Activity {
         }
         remember();
         int mine = ++playRequest;
+        pendingQueueTransaction.cancel();
         int browsing = ++listRequest;
         final List<String> recentMusicSnapshot = music
                 ? new ArrayList<>(smartMix.playedIds()) : Collections.emptyList();
@@ -1329,8 +1343,14 @@ public final class MainActivity extends Activity {
                         if (smartMix.isActive()) rememberCurrentMusicTrack();
                         library.watched(found.track);
                         labels();
+                        if (pendingQueueTrack != null) {
+                            pendingQueueTransaction.begin(
+                                    pendingQueueTrack, found.track.id, mine, automatic);
+                        }
                         if (play(library.position(found.track.id))) {
-                            commitQueuedTrack(pendingQueueTrack, automatic);
+                            confirmPendingQueuePlayback();
+                        } else {
+                            pendingQueueTransaction.cancel();
                         }
                         if (browsing == listRequest) status("");
                     });
@@ -1381,6 +1401,19 @@ public final class MainActivity extends Activity {
 
             }
         }, "Playback is busy. Try again shortly.");
+    }
+
+    private void confirmPendingQueuePlayback() {
+        if (player == null || current == null || !pendingQueueTransaction.isPending()) return;
+        MediaItem item = player.getCurrentMediaItem();
+        if (item == null || item.mediaId == null
+                || !current.track.id.equals(item.mediaId)) return;
+
+        io.github.aysrot.core.PlaybackQueueTransaction.Confirmation<Track> confirmed =
+                pendingQueueTransaction.confirm(player.isPlaying(), playRequest, item.mediaId);
+        if (confirmed != null) {
+            commitQueuedTrack(confirmed.selected, confirmed.automatic);
+        }
     }
 
     private void commitQueuedTrack(Track selected, boolean automatic) {
@@ -1711,6 +1744,7 @@ public final class MainActivity extends Activity {
         smartMix.relatedTracks().clear();
         library.clearSmartMix();
         ++playRequest;
+        pendingQueueTransaction.cancel();
         preparedTracks.clear();
         preparingTracks.clear();
         current = null;

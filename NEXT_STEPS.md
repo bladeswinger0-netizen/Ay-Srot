@@ -96,3 +96,13 @@ Do not merge this branch into `main` without explicit approval.
 - Verify duplicate provider IDs enrich only missing metadata and preserve first-known conflicts.
 - On-device validate that richer candidate metadata survives automatic queue insertion and playback restoration.
 - Keep provider IDs as the merge boundary; do not infer genre or recording identity, use popularity as relevance, or upload raw listening history.
+
+
+## Next after Playback-confirmed Queue Transactions V29
+
+- Run `git diff --check` and `bash test.sh`.
+- Verify GitHub Actions Android debug/release builds and release lint.
+- Validate on hardware that prepared-but-paused media does not consume queue entries.
+- Validate matching playback confirmation, rapid track changes, duplicate queue entries, 403/410 recovery, quality changes, caption reloads, and Activity destruction.
+- Preserve manual queue priority, Smart Mix behavior, the 200-item cap, default-on Smart Music Autoplay, and independent video autoplay.
+- Do not claim physical-device validation until tested on hardware.

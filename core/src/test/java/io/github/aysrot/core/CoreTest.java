@@ -1282,6 +1282,42 @@ public final class CoreTest {
                 "queue commit preserves entries already removed before completion");
 
 
+        // Playback-confirmed queue transactions.
+        PlaybackQueueTransaction<String> playbackTransaction =
+                new PlaybackQueueTransaction<>();
+        String transactionTrack = new String("queued-track");
+        playbackTransaction.begin(transactionTrack, "media-123", 41, false);
+        check(playbackTransaction.isPending(),
+                "queue transaction remains pending before playback confirmation");
+        check(playbackTransaction.confirm(false, 41, "media-123") == null
+                        && playbackTransaction.isPending(),
+                "paused or merely prepared media cannot commit a queue transaction");
+        check(playbackTransaction.confirm(true, 41, "other-media") == null
+                        && playbackTransaction.isPending(),
+                "a different media item cannot commit a pending queue transaction");
+        check(playbackTransaction.confirm(true, 40, "media-123") == null
+                        && playbackTransaction.isPending(),
+                "a stale playback request cannot commit a newer transaction");
+        PlaybackQueueTransaction.Confirmation<String> transactionConfirmation =
+                playbackTransaction.confirm(true, 41, "media-123");
+        check(transactionConfirmation != null
+                        && transactionConfirmation.selected == transactionTrack
+                        && !transactionConfirmation.automatic
+                        && !playbackTransaction.isPending(),
+                "matching actual playback confirms the exact manual queue transaction once");
+        check(playbackTransaction.confirm(true, 41, "media-123") == null,
+                "a confirmed queue transaction cannot be committed twice");
+        playbackTransaction.begin("automatic-track", "media-456", 42, true);
+        PlaybackQueueTransaction.Confirmation<String> automaticConfirmation =
+                playbackTransaction.confirm(true, 42, "media-456");
+        check(automaticConfirmation != null && automaticConfirmation.automatic,
+                "automatic queue transaction preserves its automatic-selection flag");
+        playbackTransaction.begin("cancelled-track", "media-789", 43, false);
+        playbackTransaction.cancel();
+        check(!playbackTransaction.isPending()
+                        && playbackTransaction.confirm(true, 43, "media-789") == null,
+                "cancelled or superseded queue transaction cannot later commit");
+
         // Smart discovery coordinator: one in-flight request, bounded attempts,
         // stale-result rejection, per-session deduplication and bounded output.
         SmartDiscoveryCoordinator discovery = new SmartDiscoveryCoordinator();
