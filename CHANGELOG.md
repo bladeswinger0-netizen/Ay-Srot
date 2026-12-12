@@ -93,3 +93,7 @@
 - Added a bounded two-per-known-artist queue policy alongside the existing two-per-known-channel policy. Unknown/placeholder artist metadata does not consume an artist slot.
 - Improved automatic handoff to prefer a candidate that differs from the current track by both known artist and known channel, then fall back to either diversity signal without discarding eligible tracks.
 - Added deterministic regression coverage for duplicate-query corroboration, artist diversity and artist-aware next-item selection.
+
+## V20 — Adaptive feedback decay
+
+Smart Mix now timestamps explicit local listening outcomes and gradually decays their influence with a 30-day half-life. Repeated-skip suppression can recover naturally rather than becoming permanent, while legacy records remain compatible and existing bounded local storage is preserved.

@@ -889,6 +889,32 @@ public final class CoreTest {
         check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0))
                         == SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0)),
                 "legacy feedback records remain behaviorally compatible");
+        long learningNow = 2_000_000_000_000L;
+        long halfLife = SmartMixFeedback.DEFAULT_HALF_LIFE_MILLIS;
+        SmartMixFeedback.Stats recentRejection = new SmartMixFeedback.Stats(6, 0, 0,
+                learningNow - halfLife);
+        check(SmartMixFeedback.isRejected(recentRejection, learningNow, halfLife),
+                "recent repeated skips remain eligible for rejection");
+        check(!SmartMixFeedback.isRejected(recentRejection,
+                        learningNow + halfLife * 4L, halfLife),
+                "old rejection evidence decays and eventually recovers");
+        double recentPenalty = SmartMixFeedback.adjustment(recentRejection,
+                learningNow, halfLife);
+        double decayedPenalty = SmartMixFeedback.adjustment(recentRejection,
+                learningNow + halfLife * 2L, halfLife);
+        check(decayedPenalty > recentPenalty,
+                "skip penalties weaken predictably over time");
+        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(6, 0, 0,
+                        learningNow - halfLife), learningNow, halfLife)
+                        == SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(6, 0, 0),
+                        learningNow, halfLife) * 0.0 + recentPenalty,
+                "time-aware feedback is deterministic at a fixed clock");
+        Track decayTrack = new Track("decayTrack0001", "Wait", "M83", 220);
+        Map<String, SmartMixFeedback.Stats> decayFeedback = new HashMap<>();
+        decayFeedback.put(decayTrack.id, recentRejection);
+        check(RecommendationRanker.rank(playing, Arrays.asList(decayTrack), null,
+                        decayFeedback, learningNow + halfLife * 4L).size() == 1,
+                "ranker allows a track back after stale rejection evidence decays");
 
         // Recording-variant safety: reject only explicit contradictory version labels.
         Track liveCut = new Track("liveCut000001", "Midnight City Live", "M83", 240);

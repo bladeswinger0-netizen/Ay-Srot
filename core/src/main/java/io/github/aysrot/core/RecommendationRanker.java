@@ -40,6 +40,14 @@ public final class RecommendationRanker {
     public static List<Track> rank(Track current, List<Track> candidates,
                                    Collection<String> excludedIds,
                                    Map<String, SmartMixFeedback.Stats> feedback) {
+        return rank(current, candidates, excludedIds, feedback, System.currentTimeMillis());
+    }
+
+    /** Deterministic clock-injected ranking for tests and time-aware preference decay. */
+    public static List<Track> rank(Track current, List<Track> candidates,
+                                   Collection<String> excludedIds,
+                                   Map<String, SmartMixFeedback.Stats> feedback,
+                                   long nowMillis) {
         if (candidates == null || candidates.isEmpty()) return new ArrayList<>();
 
         Set<String> excluded = new HashSet<>();
@@ -64,7 +72,8 @@ public final class RecommendationRanker {
             if (candidate == null || candidate.id == null || candidate.id.isEmpty()
                     || excluded.contains(candidate.id) || unique.containsKey(candidate.id)
                     || SmartMixFeedback.isRejected(
-                            feedback == null ? null : feedback.get(candidate.id))
+                            feedback == null ? null : feedback.get(candidate.id), nowMillis,
+                            SmartMixFeedback.DEFAULT_HALF_LIFE_MILLIS)
                     || !currentVariant.compatibleWith(RecordingVariant.of(candidate))
                     || RecordingIdentity.sameRecording(current, candidate)
                     || duplicatesAcceptedRecording(candidate, unique)) {
@@ -74,7 +83,8 @@ public final class RecommendationRanker {
             double score = overlap(currentArtist, tokens(candidate.artist)) * 5.0
                     + overlap(currentTitle, tokens(candidate.title)) * 2.0;
             score += UploadFreshness.bonus(candidate.uploadDate);
-            if (feedback != null) score += SmartMixFeedback.adjustment(feedback.get(candidate.id));
+            if (feedback != null) score += SmartMixFeedback.adjustment(feedback.get(candidate.id),
+                    nowMillis, SmartMixFeedback.DEFAULT_HALF_LIFE_MILLIS);
 
             if (!currentChannel.isEmpty() && currentChannel.equals(candidate.channelId)) {
                 score -= 0.35;

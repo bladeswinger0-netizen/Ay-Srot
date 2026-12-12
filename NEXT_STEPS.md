@@ -39,3 +39,9 @@ Do not merge this branch into `main` without explicit approval.
 - On-device validate that exploration cadence is not disruptive, strong precise matches remain prominent, manual queue priority is unchanged, and stale discovery cancellation still works.
 - Collect only bounded, local aggregate diagnostics if needed; do not persist raw search histories or use view counts as relevance.
 - Tune exploration cadence only from explicit listening feedback and measured queue outcomes, not popularity.
+
+## Next after Smart Mix Adaptive Feedback Decay v20
+
+- Verify V20 offline tests and GitHub Actions Android debug/release builds plus release lint.
+- On-device validate that recent repeated skips still lower a track, older evidence recovers naturally, likes/completions remain positive, and manual queue priority is unchanged.
+- Consider artist/genre-level learning only after the app has reliable structured genre metadata; do not infer genre from title tokens or persist raw search history.

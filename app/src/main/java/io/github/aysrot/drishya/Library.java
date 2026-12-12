@@ -519,7 +519,8 @@ final class Library {
         else skips = Math.min(1000, skips + 1);
         try {
             all.put(key, new JSONObject().put("skips", skips)
-                    .put("completions", completions).put("likes", likes));
+                    .put("completions", completions).put("likes", likes)
+                    .put("updatedAt", System.currentTimeMillis()));
             // Keep the updated ID and bound the remaining entries; JSON key iteration order is unspecified.
             JSONObject bounded = new JSONObject();
             bounded.put(key, all.get(key));
@@ -545,7 +546,7 @@ final class Library {
                 if (value != null && !id.trim().isEmpty()) {
                     out.put(id, new SmartMixFeedback.Stats(
                             value.optInt("skips", 0), value.optInt("completions", 0),
-                            value.optInt("likes", 0)));
+                            value.optInt("likes", 0), value.optLong("updatedAt", 0L)));
                 }
             }
         } catch (JSONException malformed) {
