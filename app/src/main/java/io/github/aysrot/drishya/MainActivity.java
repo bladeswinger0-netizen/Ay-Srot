@@ -91,6 +91,8 @@ public final class MainActivity extends Activity {
             new io.github.aysrot.core.PlaybackCompletionGuard();
     private final io.github.aysrot.core.SmartDiscoveryCoordinator smartDiscovery =
             new io.github.aysrot.core.SmartDiscoveryCoordinator();
+    private final io.github.aysrot.core.SmartMixLifecycle smartLifecycle =
+            new io.github.aysrot.core.SmartMixLifecycle();
     private Library library;
 
     private final Runnable smartRefillTick = new Runnable() {
@@ -449,6 +451,8 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
+        smartLifecycle.invalidate();
+        smartDiscovery.reset();
         ++playRequest;
         ++listRequest;
         if (player != null) {
@@ -1265,6 +1269,7 @@ public final class MainActivity extends Activity {
         currentSmartMixIntent = smartMix.intent();
         rememberCurrentMusicTrack();
         main.removeCallbacks(smartRefillTick);
+        smartLifecycle.invalidate();
         smartDiscovery.reset();
         smartMix.setActive(music);
         library.musicSession(music);
@@ -1444,6 +1449,8 @@ public final class MainActivity extends Activity {
         final String trackId = sourceTrack.id;
         final List<String> recentSnapshot = new ArrayList<>(smartMix.playedIds());
         final io.github.aysrot.core.SmartMixIntent discoveryIntent = smartMix.intent();
+        final io.github.aysrot.core.SmartMixLifecycle.Token lifecycleToken =
+                smartLifecycle.begin(playbackRequest, trackId, discoveryIntent);
 
         try {
             browseWork.execute(() -> {
@@ -1487,7 +1494,10 @@ public final class MainActivity extends Activity {
                     List<Track> fresh = smartDiscovery.complete(request, results, 24);
                     if (destroyed || playbackRequest != playRequest || current == null
                             || !trackId.equals(current.track.id) || !smartMix.isActive()
-                            || library == null || !library.smartAutoplay()) return;
+                            || library == null || !library.smartAutoplay()
+                            || !smartLifecycle.isCurrent(lifecycleToken, playRequest,
+                            current.track.id, smartMix.intent(), smartMix.isActive(),
+                            library.smartAutoplay())) return;
                     smartMix.appendRelated(fresh);
                     addSmartTracks(fresh);
                     saveSmartMixState();
@@ -1647,6 +1657,7 @@ public final class MainActivity extends Activity {
     private void close() {
         if (fullscreen) setFullscreen(false);
         main.removeCallbacks(smartRefillTick);
+        smartLifecycle.invalidate();
         smartDiscovery.reset();
         rememberCurrentMusicTrack();
         remember();
@@ -1839,6 +1850,7 @@ public final class MainActivity extends Activity {
                         smartMix.setIntent(selected);
                         mixIntent.setText("Smart Mix intent · " + selected.label());
                         intentAdvice.setText(smartMixIntentAdvice());
+                        smartLifecycle.invalidate();
                         smartDiscovery.reset();
                         smartMix.clearRecommendations();
                         saveSmartMixState();
@@ -1882,6 +1894,8 @@ public final class MainActivity extends Activity {
                         library.autoplay(autoplay.isChecked());
                         boolean smartEnabled = smartAutoplay.isChecked();
                         library.smartAutoplay(smartEnabled);
+                        smartLifecycle.invalidate();
+                        smartDiscovery.reset();
                         if (smartEnabled) {
                             if (smartMix.isActive() && player != null && player.isPlaying()) {
                                 main.removeCallbacks(smartRefillTick);

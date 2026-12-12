@@ -1293,6 +1293,38 @@ public final class CoreTest {
         session.setActive(true);
         check(session.isActive(), "Smart Mix session can be reactivated");
 
+        // V25: asynchronous discovery tokens are bound to one playback/session context.
+        SmartMixLifecycle lifecycle = new SmartMixLifecycle();
+        SmartMixLifecycle.Token lifecycleToken = lifecycle.begin(
+                41, "lifecycleTrack", SmartMixIntent.SIMILAR_TRACKS);
+        check(lifecycle.isCurrent(lifecycleToken, 41, "lifecycleTrack",
+                        SmartMixIntent.SIMILAR_TRACKS, true, true),
+                "Smart Mix lifecycle accepts the original active playback context");
+        check(!lifecycle.isCurrent(lifecycleToken, 42, "lifecycleTrack",
+                        SmartMixIntent.SIMILAR_TRACKS, true, true),
+                "Smart Mix lifecycle rejects results from an older playback request");
+        check(!lifecycle.isCurrent(lifecycleToken, 41, "differentTrack",
+                        SmartMixIntent.SIMILAR_TRACKS, true, true),
+                "Smart Mix lifecycle rejects results for a different source track");
+        check(!lifecycle.isCurrent(lifecycleToken, 41, "lifecycleTrack",
+                        SmartMixIntent.MORE_FROM_ARTIST, true, true),
+                "Smart Mix lifecycle rejects results after an explicit intent change");
+        check(!lifecycle.isCurrent(lifecycleToken, 41, "lifecycleTrack",
+                        SmartMixIntent.SIMILAR_TRACKS, false, true),
+                "Smart Mix lifecycle rejects results after the session ends");
+        check(!lifecycle.isCurrent(lifecycleToken, 41, "lifecycleTrack",
+                        SmartMixIntent.SIMILAR_TRACKS, true, false),
+                "Smart Mix lifecycle rejects results when Smart Music Autoplay is disabled");
+        lifecycle.invalidate();
+        check(!lifecycle.isCurrent(lifecycleToken, 41, "lifecycleTrack",
+                        SmartMixIntent.SIMILAR_TRACKS, true, true),
+                "Smart Mix lifecycle invalidation cancels outstanding discovery tokens");
+        SmartMixLifecycle.Token nextLifecycleToken = lifecycle.begin(
+                43, "nextTrack", SmartMixIntent.DISCOVER_ARTISTS);
+        check(lifecycle.isCurrent(nextLifecycleToken, 43, "nextTrack",
+                        SmartMixIntent.DISCOVER_ARTISTS, true, true),
+                "Smart Mix lifecycle starts cleanly after invalidation");
+
         System.out.println("PASS " + checks + " checks" + (url != null ? " (with live Setu bridge)" : ""));
     }
 }

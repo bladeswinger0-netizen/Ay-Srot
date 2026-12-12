@@ -121,3 +121,8 @@ Smart Mix now timestamps explicit local listening outcomes and gradually decays 
 
 - Added privacy-conscious adaptive Smart Mix intent suggestions based on bounded local outcomes from automatic Mix selections.
 - Intent suggestions are confidence-gated and time-decayed; the selected intent is never changed automatically.
+
+
+## V25 — Smart Mix Lifecycle Intelligence
+
+See `V25_CHANGELOG.md` for the lifecycle guard, stale-result protections, and deterministic tests.

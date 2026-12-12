@@ -70,3 +70,11 @@ Do not merge this branch into `main` without explicit approval.
 - On-device validate that only automatic Smart Mix picks train intent outcomes; manual queue picks and ordinary playback do not.
 - Confirm suggestions require multiple recent outcomes, decay over time, and never change the listener-selected intent without an explicit choice.
 - Confirm the only persisted intent-learning data is three bounded aggregate counters and timestamps; no raw track history or search queries.
+
+
+## Next after Smart Mix Lifecycle Intelligence V25
+
+- Run `git diff --check`, `bash test.sh`, and GitHub Actions Android debug/release builds plus release lint.
+- On-device validate Activity recreation during playback, stale discovery after track/intent/session changes, disabled Smart Music Autoplay during refill, and manual queue precedence.
+- Confirm ordinary video autoplay remains independent and V24 intent learning still stores only bounded local aggregates.
+- Do not claim physical-device validation until tested on hardware; preserve the existing no-raw-history and no-popularity-relevance constraints.
