@@ -1067,6 +1067,36 @@ public final class CoreTest {
                         && discovery.attempts() == 1,
                 "discovery failure releases the slot without resetting retry accounting");
 
+        // V17: SmartMixSession owns bounded lifecycle state and delegates queue policy.
+        SmartMixSession session = new SmartMixSession();
+        session.restore(true, Arrays.asList("sessionOld", "sessionCurrent"),
+                Arrays.asList(mixA1, mixB1), Arrays.asList(mixA2, mixA3));
+        check(session.isActive() && session.playedIds().size() == 2
+                        && session.playedIds().get(0).equals("sessionOld")
+                        && session.relatedTracks().size() == 2 && session.queue().size() == 2,
+                "Smart Mix session restores independent state in persisted order");
+        session.rememberPlayed("sessionOld");
+        check(session.playedIds().get(0).equals("sessionOld")
+                        && session.playedIds().size() == 2,
+                "Smart Mix session moves repeated history IDs to the front");
+        check(session.peekNext(playing, null, null) != null && session.queue().size() == 2,
+                "Smart Mix session preparation peek does not consume queue");
+        Track sessionNext = session.takeNext(playing, null, null);
+        check(sessionNext != null && session.queue().size() == 1,
+                "Smart Mix session handoff consumes one eligible item");
+        int relatedBefore = session.relatedTracks().size();
+        check(session.appendRelated(Arrays.asList(mixA1, mixA2)) == 1
+                        && session.relatedTracks().size() == relatedBefore + 1
+                        && session.appendRelated(Arrays.asList(mixA2)) == 0,
+                "Smart Mix session related aggregation deduplicates IDs");
+        session.setActive(false);
+        check(!session.isActive() && session.queue().isEmpty()
+                        && session.relatedTracks().isEmpty()
+                        && session.playedIds().contains("sessionOld"),
+                "Leaving Smart Mix clears recommendations but retains recent history");
+        session.setActive(true);
+        check(session.isActive(), "Smart Mix session can be reactivated");
+
         System.out.println("PASS " + checks + " checks" + (url != null ? " (with live Setu bridge)" : ""));
     }
 }

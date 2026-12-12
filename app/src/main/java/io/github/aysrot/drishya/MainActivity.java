@@ -80,12 +80,11 @@ public final class MainActivity extends Activity {
     private final Thumbs thumbs = new Thumbs();
     private final List<Row> rows = new ArrayList<>();
     private final List<Track> queue = new ArrayList<>();
-    private final List<String> played = new ArrayList<>();
-    private List<Track> related = new ArrayList<>();
-    private final List<Track> smartQueue = new ArrayList<>();
     private final Map<String, Boolean> preparedTracks = new ConcurrentHashMap<>();
     private final Set<String> preparingTracks = ConcurrentHashMap.newKeySet();
-    private boolean musicSession;
+    // Smart Mix lifecycle and mutable session collections are owned by one core component.
+    private final io.github.aysrot.core.SmartMixSession smartMix =
+            new io.github.aysrot.core.SmartMixSession();
     private final io.github.aysrot.core.PlaybackCompletionGuard completionGuard =
             new io.github.aysrot.core.PlaybackCompletionGuard();
     private final io.github.aysrot.core.SmartDiscoveryCoordinator smartDiscovery =
@@ -95,9 +94,9 @@ public final class MainActivity extends Activity {
     private final Runnable smartRefillTick = new Runnable() {
         @Override public void run() {
             if (destroyed || player == null || !player.isPlaying()
-                    || !musicSession || library == null || !library.smartAutoplay()
+                    || !smartMix.isActive() || library == null || !library.smartAutoplay()
                     || current == null) return;
-            if (smartQueue.size() <= 5) replenishSmartQueue();
+            if (smartMix.queue().size() <= 5) replenishSmartQueue();
             main.postDelayed(this, 15_000L);
         }
     };
@@ -228,7 +227,7 @@ public final class MainActivity extends Activity {
         @Override public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_ENDED && current != null
                     && (!queue.isEmpty() || (library != null
-                    && (musicSession ? library.smartAutoplay() : library.autoplay())))
+                    && (smartMix.isActive() ? library.smartAutoplay() : library.autoplay())))
                     && completionGuard.claim(current.track.id)) next(false);
         }
 
@@ -345,10 +344,8 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         library = new Library(this);
-        played.addAll(library.recentMusicIds());
-        musicSession = library.musicSession();
-        related.addAll(library.smartMixRelated());
-        smartQueue.addAll(library.smartMixQueue());
+        smartMix.restore(library.musicSession(), library.recentMusicIds(),
+                library.smartMixRelated(), library.smartMixQueue());
         queue.addAll(library.queueTracks());
         if (queue.size() > 200) {
             while (queue.size() > 200) queue.remove(queue.size() - 1);
@@ -413,9 +410,9 @@ public final class MainActivity extends Activity {
                             nowTitle.setText(found.track.title);
                             showMeta(found.track, snapshot);
                             labels();
-                            if (musicSession) {
-                                show("MORE LIKE THIS", cards(related, true),
-                                        related.isEmpty() ? "Restoring your Mix…" : "");
+                            if (smartMix.isActive()) {
+                                show("MORE LIKE THIS", cards(smartMix.relatedTracks(), true),
+                                        smartMix.relatedTracks().isEmpty() ? "Restoring your Mix…" : "");
                                 prepareNext();
                             }
                         });
@@ -622,7 +619,7 @@ public final class MainActivity extends Activity {
             if (current != null) {
                 boolean adding = !library.isSaved(current.track.id);
                 library.toggleSaved(current.track);
-                if (adding && musicSession) library.recordSmartLike(current.track.id);
+                if (adding && smartMix.isActive()) library.recordSmartLike(current.track.id);
                 labels();
             }
         });
@@ -1233,12 +1230,10 @@ public final class MainActivity extends Activity {
     // ---- playback ----
 
     private void rememberCurrentMusicTrack() {
-        if (!musicSession || current == null || current.track.id == null
+        if (!smartMix.isActive() || current == null || current.track.id == null
                 || current.track.id.isEmpty()) return;
         String id = current.track.id;
-        played.remove(id);
-        played.add(0, id);
-        while (played.size() > 100) played.remove(played.size() - 1);
+        smartMix.rememberPlayed(id);
         library.rememberMusicTrack(id);
     }
 
@@ -1250,15 +1245,15 @@ public final class MainActivity extends Activity {
         rememberCurrentMusicTrack();
         main.removeCallbacks(smartRefillTick);
         smartDiscovery.reset();
-        musicSession = music;
+        smartMix.setActive(music);
         library.musicSession(music);
         if (!automatic) {
-            smartQueue.clear();
-            related.clear();
+            smartMix.queue().clear();
+            smartMix.relatedTracks().clear();
         }
         if (!music) {
-            smartQueue.clear();
-            related.clear();
+            smartMix.queue().clear();
+            smartMix.relatedTracks().clear();
             library.clearSmartMix();
         } else {
             saveSmartMixState();
@@ -1267,7 +1262,7 @@ public final class MainActivity extends Activity {
         int mine = ++playRequest;
         int browsing = ++listRequest;
         final List<String> recentMusicSnapshot = music
-                ? new ArrayList<>(played) : Collections.emptyList();
+                ? new ArrayList<>(smartMix.playedIds()) : Collections.emptyList();
         current = null;
         retried = false;
         captionIndex = -1;
@@ -1290,7 +1285,7 @@ public final class MainActivity extends Activity {
                         current = found;
                         nowTitle.setText(found.track.title);
                         showMeta(found.track, t);
-                        if (musicSession) rememberCurrentMusicTrack();
+                        if (smartMix.isActive()) rememberCurrentMusicTrack();
                         library.watched(found.track);
                         labels();
                         play(library.position(found.track.id));
@@ -1328,11 +1323,11 @@ public final class MainActivity extends Activity {
                     List<Track> recommendations = others;
                     main.post(() -> {
                         if (mine != playRequest || browsing != listRequest) return;
-                        related = recommendations;
-                        if (musicSession && library.smartAutoplay()) addSmartTracks(recommendations);
+                        smartMix.replaceRelated(recommendations);
+                        if (smartMix.isActive() && library.smartAutoplay()) addSmartTracks(recommendations);
                         saveSmartMixState();
                         prepareNext();
-                        show("MORE LIKE THIS", cards(recommendations, musicSession),
+                        show("MORE LIKE THIS", cards(recommendations, smartMix.isActive()),
                                 recommendations.isEmpty() ? "No related videos found." : "");
                     });
                 } catch (ResolveException e) {
@@ -1406,17 +1401,17 @@ public final class MainActivity extends Activity {
 
     private void saveSmartMixState() {
         if (library == null) return;
-        if (!musicSession) {
+        if (!smartMix.isActive()) {
             library.clearSmartMix();
             return;
         }
         library.musicSession(true);
-        library.smartMixState(related, smartQueue);
+        library.smartMixState(smartMix.relatedTracks(), smartMix.queue());
     }
 
     private void replenishSmartQueue() {
-        if (destroyed || !musicSession || library == null || !library.smartAutoplay()
-                || current == null || smartQueue.size() > 5) return;
+        if (destroyed || !smartMix.isActive() || library == null || !library.smartAutoplay()
+                || current == null || smartMix.queue().size() > 5) return;
 
         final io.github.aysrot.core.SmartDiscoveryCoordinator.Request request =
                 smartDiscovery.begin();
@@ -1425,7 +1420,7 @@ public final class MainActivity extends Activity {
         final int playbackRequest = playRequest;
         final Track sourceTrack = current.track;
         final String trackId = sourceTrack.id;
-        final List<String> recentSnapshot = new ArrayList<>(played);
+        final List<String> recentSnapshot = new ArrayList<>(smartMix.playedIds());
 
         try {
             browseWork.execute(() -> {
@@ -1466,12 +1461,9 @@ public final class MainActivity extends Activity {
                     if (!smartDiscovery.isCurrent(request)) return;
                     List<Track> fresh = smartDiscovery.complete(request, results, 24);
                     if (destroyed || playbackRequest != playRequest || current == null
-                            || !trackId.equals(current.track.id) || !musicSession
+                            || !trackId.equals(current.track.id) || !smartMix.isActive()
                             || library == null || !library.smartAutoplay()) return;
-                    for (Track candidate : fresh) {
-                        if (related.size() >= 40) break;
-                        related.add(candidate);
-                    }
+                    smartMix.appendRelated(fresh);
                     addSmartTracks(fresh);
                     saveSmartMixState();
                 });
@@ -1484,9 +1476,8 @@ public final class MainActivity extends Activity {
 
     private void addSmartTracks(List<Track> candidates) {
         if (candidates == null) return;
-        io.github.aysrot.core.SmartMixBrain.refill(
-                smartQueue, candidates, current == null ? null : current.track,
-                played, queue, library == null ? null : library.smartFeedback());
+        smartMix.refill(candidates, current == null ? null : current.track,
+                queue, library == null ? null : library.smartFeedback());
         saveSmartMixState();
         prepareNext();
     }
@@ -1510,16 +1501,15 @@ public final class MainActivity extends Activity {
 
         // Then Smart Mix, using the same rejection/diversity policy as handoff.
         // Peeking must not consume or reorder the persisted automatic queue.
-        if (candidate == null && musicSession && library.smartAutoplay()) {
-            candidate = io.github.aysrot.core.SmartMixBrain.peekNext(
-                    smartQueue, current.track, played, queue, library.smartFeedback());
+        if (candidate == null && smartMix.isActive() && library.smartAutoplay()) {
+            candidate = smartMix.peekNext(current.track, queue, library.smartFeedback());
         }
 
         // Finally, use the ranked related list when autoplay is enabled.
         if (candidate == null
-                && (musicSession ? library.smartAutoplay() : library.autoplay())) {
+                && (smartMix.isActive() ? library.smartAutoplay() : library.autoplay())) {
             List<Track> ranked = io.github.aysrot.core.SmartMixBrain.rank(
-                    current.track, related, played,
+                    current.track, smartMix.relatedTracks(), smartMix.playedIds(),
                     library == null ? null : library.smartFeedback());
             for (Track item : ranked) {
                 if (item != null && item.id != null && !item.id.isEmpty()
@@ -1570,7 +1560,7 @@ public final class MainActivity extends Activity {
     }
 
     private void next(boolean userSkip) {
-        if (musicSession && current != null && library != null) {
+        if (smartMix.isActive() && current != null && library != null) {
             boolean nearCompletion = !userSkip;
             if (userSkip && player != null && current.track.durationSeconds > 0) {
                 long durationMs = current.track.durationSeconds * 1000L;
@@ -1582,10 +1572,10 @@ public final class MainActivity extends Activity {
         Track pick = queue.isEmpty() ? null : queue.remove(0);
         boolean smartQueueChanged = false;
         if (pick != null && pick.id != null) {
-            for (int i = smartQueue.size() - 1; i >= 0; i--) {
-                Track queued = smartQueue.get(i);
+            for (int i = smartMix.queue().size() - 1; i >= 0; i--) {
+                Track queued = smartMix.queue().get(i);
                 if (queued != null && pick.id.equals(queued.id)) {
-                    smartQueue.remove(i);
+                    smartMix.queue().remove(i);
                     smartQueueChanged = true;
                 }
             }
@@ -1593,22 +1583,21 @@ public final class MainActivity extends Activity {
         saveQueue();
         if (smartQueueChanged) saveSmartMixState();
 
-        if (pick == null && musicSession && library.smartAutoplay()) {
-            if (smartQueue.size() <= 5) addSmartTracks(related);
-            int before = smartQueue.size();
-            pick = io.github.aysrot.core.SmartMixBrain.takeNext(
-                    smartQueue, current == null ? null : current.track,
-                    played, queue, library.smartFeedback());
-            if (pick != null || smartQueue.size() != before) saveSmartMixState();
+        if (pick == null && smartMix.isActive() && library.smartAutoplay()) {
+            if (smartMix.queue().size() <= 5) addSmartTracks(smartMix.relatedTracks());
+            int before = smartMix.queue().size();
+            pick = smartMix.takeNext(current == null ? null : current.track,
+                    queue, library.smartFeedback());
+            if (pick != null || smartMix.queue().size() != before) saveSmartMixState();
         }
 
         if (pick == null
-                && (musicSession ? library.smartAutoplay() : library.autoplay())) {
+                && (smartMix.isActive() ? library.smartAutoplay() : library.autoplay())) {
             List<Track> rankedRelated = io.github.aysrot.core.SmartMixBrain.rank(
-                    current == null ? null : current.track, related, played,
+                    current == null ? null : current.track, smartMix.relatedTracks(), smartMix.playedIds(),
                     library == null ? null : library.smartFeedback());
             for (Track t : rankedRelated) {
-                if (t.id != null && !played.contains(t.id)
+                if (t.id != null && !smartMix.playedIds().contains(t.id)
                         && (current == null || !t.id.equals(current.track.id))) {
                     pick = t;
                     break;
@@ -1616,7 +1605,7 @@ public final class MainActivity extends Activity {
             }
         }
 
-        if (pick != null) open(pick, musicSession, true);
+        if (pick != null) open(pick, smartMix.isActive(), true);
     }
 
     /** Stops playback, clears the loaded media and hides the player. Also cancels a video still loading. */
@@ -1626,9 +1615,9 @@ public final class MainActivity extends Activity {
         smartDiscovery.reset();
         rememberCurrentMusicTrack();
         remember();
-        musicSession = false;
-        smartQueue.clear();
-        related.clear();
+        smartMix.setActive(false);
+        smartMix.queue().clear();
+        smartMix.relatedTracks().clear();
         library.clearSmartMix();
         ++playRequest;
         preparedTracks.clear();
@@ -1829,13 +1818,13 @@ public final class MainActivity extends Activity {
                         boolean smartEnabled = smartAutoplay.isChecked();
                         library.smartAutoplay(smartEnabled);
                         if (smartEnabled) {
-                            if (musicSession && player != null && player.isPlaying()) {
+                            if (smartMix.isActive() && player != null && player.isPlaying()) {
                                 main.removeCallbacks(smartRefillTick);
                                 main.postDelayed(smartRefillTick, 15_000L);
                             }
                         } else {
                             main.removeCallbacks(smartRefillTick);
-                            smartQueue.clear();
+                            smartMix.queue().clear();
                         }
                         if (!oldToken.equals(newToken)) app().rebuildEngine();
                         labels();
