@@ -1,3 +1,9 @@
+## Smart Mix discovery evidence and controlled exploration (V19)
+- Discovery probes are classified by evidence family; precise title/artist probes outweigh broad related-song, artist and title fallbacks.
+- Corroboration is counted across distinct probe families rather than superficial query-string variations.
+- Smart Mix periodically promotes an already quality-ranked candidate from a new channel, preserving bounded relevance-led exploration without using popularity as relevance.
+- Added deterministic regression coverage for probe weighting, source classification and exploration cadence.
+
 ## Smart Mix discovery engine
 - Added `SmartMixDiscoveryPlan` to produce deterministic, complementary search probes from available title/artist metadata.
 - Smart Mix now explores precise title+artist matches, similar-song results, artist catalog results and title-related results without issuing blank or duplicate probes.

@@ -9,25 +9,39 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.Locale;
 
-/**
- * Combines independent discovery probes using relevance, corroboration and metadata
- * confidence. It deliberately avoids popularity as a proxy for musical relevance.
- */
+/** Combines probe relevance, independent query-family corroboration and metadata confidence. */
 public final class SmartDiscoveryQualityRanker {
     private SmartDiscoveryQualityRanker() {}
+
+    /** Search families are deliberately broader than literal query strings. */
+    public enum ProbeKind {
+        PRECISE(1.00), RELATED(0.88), ARTIST_FALLBACK(0.76), TITLE_FALLBACK(0.62), OTHER(0.70);
+        final double weight;
+        ProbeKind(double weight) { this.weight = weight; }
+    }
 
     /** One query and the provider results returned for that query. */
     public static final class ProbeBatch {
         public final String query;
         public final List<Track> tracks;
+        public final ProbeKind kind;
 
         public ProbeBatch(String query, List<Track> tracks) {
+            this(query, tracks, classify(query, null));
+        }
+
+        public ProbeBatch(String query, List<Track> tracks, Track sourceTrack) {
+            this(query, tracks, classify(query, sourceTrack));
+        }
+
+        public ProbeBatch(String query, List<Track> tracks, ProbeKind kind) {
             this.query = query == null ? "" : query;
             this.tracks = tracks == null ? new ArrayList<>() : new ArrayList<>(tracks);
+            this.kind = kind == null ? ProbeKind.OTHER : kind;
         }
     }
 
@@ -36,7 +50,6 @@ public final class SmartDiscoveryQualityRanker {
                                    Collection<String> excludedIds, int limit,
                                    int maxPerChannel) {
         if (probes == null || probes.isEmpty() || limit <= 0) return new ArrayList<>();
-
         Set<String> excluded = new HashSet<>();
         if (excludedIds != null) for (String id : excludedIds) {
             if (id != null && !id.trim().isEmpty()) excluded.add(id);
@@ -47,9 +60,9 @@ public final class SmartDiscoveryQualityRanker {
         int order = 0;
         for (ProbeBatch probe : probes) {
             if (probe == null || probe.tracks.isEmpty()) continue;
-            List<Track> ranked = DiscoveryRanker.rankSearch(probe.query, probe.tracks);
+            List<Track> batch = DiscoveryRanker.rankSearch(probe.query, probe.tracks);
             int position = 0;
-            for (Track track : ranked) {
+            for (Track track : batch) {
                 int rankPosition = position++;
                 if (track == null || track.id == null || track.id.trim().isEmpty()
                         || excluded.contains(track.id)) continue;
@@ -58,10 +71,9 @@ public final class SmartDiscoveryQualityRanker {
                     score = new Score(track, order++);
                     scores.put(track.id, score);
                 }
-                // Best rank contributes most; independent probe agreement adds confidence.
-                score.relevance = Math.max(score.relevance, 1000.0 / (rankPosition + 1));
-                String probeKey = normalizeProbe(probe.query);
-                if (!probeKey.isEmpty()) score.probeKeys.add(probeKey);
+                score.relevance = Math.max(score.relevance,
+                        (1000.0 / (rankPosition + 1)) * probe.kind.weight);
+                score.probeKinds.add(probe.kind);
                 score.metadata = Math.max(score.metadata, metadataConfidence(track));
             }
         }
@@ -69,7 +81,6 @@ public final class SmartDiscoveryQualityRanker {
         List<Score> ranked = new ArrayList<>(scores.values());
         ranked.sort(Comparator.comparingDouble(Score::value).reversed()
                 .thenComparingInt(item -> item.order));
-
         List<Track> result = new ArrayList<>();
         Map<String, Integer> channels = new HashMap<>();
         int channelLimit = Math.max(1, maxPerChannel);
@@ -86,8 +97,20 @@ public final class SmartDiscoveryQualityRanker {
         return result;
     }
 
-    private static String normalizeProbe(String query) {
-        return query == null ? "" : query.trim().toLowerCase(Locale.ROOT)
+    private static ProbeKind classify(String query, Track sourceTrack) {
+        String value = normalize(query);
+        if (value.contains("similar songs") || value.contains("related songs")) {
+            return ProbeKind.RELATED;
+        }
+        if (value.endsWith(" songs")) return ProbeKind.ARTIST_FALLBACK;
+        if (sourceTrack != null && !sourceTrack.title.trim().isEmpty()
+                && value.equals(normalize(sourceTrack.title))) return ProbeKind.TITLE_FALLBACK;
+        if (!value.isEmpty()) return ProbeKind.PRECISE;
+        return ProbeKind.OTHER;
+    }
+
+    private static String normalize(String value) {
+        return value == null ? "" : value.trim().toLowerCase(Locale.ROOT)
                 .replaceAll("\\s+", " ");
     }
 
@@ -104,13 +127,11 @@ public final class SmartDiscoveryQualityRanker {
         final Track track;
         final int order;
         double relevance;
-        final Set<String> probeKeys = new HashSet<>();
+        final Set<ProbeKind> probeKinds = new HashSet<>();
         double metadata;
-
         Score(Track track, int order) { this.track = track; this.order = order; }
-
         double value() {
-            return relevance + Math.min(3, Math.max(0, probeKeys.size() - 1)) * 45.0
+            return relevance + Math.min(3, Math.max(0, probeKinds.size() - 1)) * 45.0
                     + Math.min(3.0, metadata) * 3.0;
         }
     }

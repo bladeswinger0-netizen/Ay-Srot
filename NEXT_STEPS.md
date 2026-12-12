@@ -30,3 +30,12 @@ Do not merge this branch into `main` without explicit approval.
 - On-device validate artist/channel diversity, manual queue priority, Smart Music Autoplay default-on behaviour, and the separate video autoplay setting.
 - Evaluate freshness using reliable upload-date metadata only when available; do not let unknown dates or view counts distort musical relevance.
 - Investigate crossfade/gapless feasibility as a separate Media3 playback-engine change with explicit audio-focus, seek, pause, route-change and failure tests.
+
+
+## Next after Smart Mix Discovery Evidence and Exploration v19
+
+- Reconcile this complete V19 source archive against the latest `player-repair` commit before importing; do not overwrite unrelated app or user changes.
+- Run `git diff --check`, `bash test.sh`, and GitHub Actions Android debug/release builds plus release lint.
+- On-device validate that exploration cadence is not disruptive, strong precise matches remain prominent, manual queue priority is unchanged, and stale discovery cancellation still works.
+- Collect only bounded, local aggregate diagnostics if needed; do not persist raw search histories or use view counts as relevance.
+- Tune exploration cadence only from explicit listening feedback and measured queue outcomes, not popularity.

@@ -704,7 +704,7 @@ public final class CoreTest {
                 -1, "", "UC1234567890123456789013");
         List<SmartDiscoveryQualityRanker.ProbeBatch> qualityProbes = Arrays.asList(
                 new SmartDiscoveryQualityRanker.ProbeBatch("Midnight City M83",
-                        Arrays.asList(qualityOneProbe, qualityAgreed, qualityOtherChannel)),
+                        Arrays.asList(qualityAgreed, qualityOneProbe, qualityOtherChannel)),
                 new SmartDiscoveryQualityRanker.ProbeBatch("M83 songs",
                         Collections.singletonList(qualityAgreed)));
         List<Track> qualityRanked = SmartDiscoveryQualityRanker.rank(qualityCurrent,
@@ -728,6 +728,39 @@ public final class CoreTest {
                 null, 10, 2);
         check(repeatedProbe.size() == 1,
                 "repeated identical discovery queries do not manufacture corroboration");
+        List<Track> sourceWeighted = SmartDiscoveryQualityRanker.rank(qualityCurrent,
+                Arrays.asList(
+                        new SmartDiscoveryQualityRanker.ProbeBatch("Midnight City M83",
+                                Collections.singletonList(qualityAgreed)),
+                        new SmartDiscoveryQualityRanker.ProbeBatch("M83 songs",
+                                Collections.singletonList(qualityOneProbe))),
+                null, 10, 2);
+        check(sourceWeighted.get(0).id.equals("qualityAgreed01"),
+                "precise probes outweigh broad artist fallback evidence");
+        check(SmartDiscoveryQualityRanker.ProbeKind.RELATED
+                        == new SmartDiscoveryQualityRanker.ProbeBatch("M83 similar songs",
+                                Collections.<Track>emptyList()).kind,
+                "related-song probes receive their own quality family");
+        check(SmartDiscoveryQualityRanker.ProbeKind.TITLE_FALLBACK
+                        == new SmartDiscoveryQualityRanker.ProbeBatch("Midnight City",
+                                Collections.<Track>emptyList(), qualityCurrent).kind,
+                "title-only fallback probes are distinguished from precise probes");
+
+        List<Track> explorationInput = Arrays.asList(
+                new Track("exploreA00001", "A", "Artist A", 180, -1, "", "UC1234567890123456789011"),
+                new Track("exploreA00002", "B", "Artist A", 180, -1, "", "UC1234567890123456789011"),
+                new Track("exploreA00003", "C", "Artist A", 180, -1, "", "UC1234567890123456789011"),
+                new Track("exploreA00004", "D", "Artist A", 180, -1, "", "UC1234567890123456789011"),
+                new Track("exploreA00005", "E", "Artist A", 180, -1, "", "UC1234567890123456789011"),
+                new Track("exploreB00006", "F", "Artist B", 180, -1, "", "UC1234567890123456789012"));
+        List<Track> explored = SmartDiscoveryExplorer.interleave(explorationInput, 6, 5);
+        check(explored.size() == 6 && explored.get(4).id.equals("exploreB00006"),
+                "controlled exploration promotes a credible new channel at its cadence");
+        check(SmartDiscoveryExplorer.interleave(explorationInput, 6, 5).get(4).id
+                        .equals("exploreB00006"),
+                "controlled exploration remains deterministic");
+        check(SmartDiscoveryExplorer.interleave(explorationInput, 0, 5).isEmpty(),
+                "controlled exploration respects a zero result limit");
 
         // Trending ranks known view counts first and preserves discovery order on ties.
         Track viewsLow = new Track("viewsLow0001", "Low", "A", 10, 50, "", "");

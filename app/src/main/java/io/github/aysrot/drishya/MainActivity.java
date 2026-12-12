@@ -1444,7 +1444,7 @@ public final class MainActivity extends Activity {
                             }
                             if (!eligible.isEmpty()) {
                                 probes.add(new io.github.aysrot.core.SmartDiscoveryQualityRanker.ProbeBatch(
-                                        discoveryQuery, eligible));
+                                        discoveryQuery, eligible, sourceTrack));
                             }
                         } catch (ResolveException ignored) {
                             // A failed probe does not suppress the remaining discovery paths.
@@ -1452,6 +1452,8 @@ public final class MainActivity extends Activity {
                     }
                     discovered = io.github.aysrot.core.SmartDiscoveryQualityRanker.rank(
                             sourceTrack, probes, recentSnapshot, 24, 2);
+                    discovered = io.github.aysrot.core.SmartDiscoveryExplorer.interleave(
+                            discovered, 24, 5);
                 } catch (RuntimeException ignored) {
                     // Discovery is optional; current playback continues uninterrupted.
                 }
