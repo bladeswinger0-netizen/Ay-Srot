@@ -885,6 +885,12 @@ public final class MainActivity extends Activity {
             case "Comedy": return R.drawable.ic_smile;
             case "Podcasts": return R.drawable.ic_mic;
             case "Devotional": return R.drawable.ic_heart;
+            case "History": return R.drawable.ic_history;
+            case "Food": return R.drawable.ic_food;
+            case "Nature": return R.drawable.ic_nature;
+            case "Automotive": return R.drawable.ic_automotive;
+            case "Business": return R.drawable.ic_business;
+            case "Lifestyle": return R.drawable.ic_lifestyle;
             default: return R.drawable.ic_compass;
         }
     }
