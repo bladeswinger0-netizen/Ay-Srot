@@ -392,9 +392,10 @@ public final class MainActivity extends Activity {
         MediaMetadata metadata = item.mediaMetadata;
         String title = metadata.title == null ? "" : metadata.title.toString();
         String artist = metadata.artist == null ? "" : metadata.artist.toString();
+        String album = metadata.albumTitle == null ? "" : metadata.albumTitle.toString();
         long durationMs = player.getDuration();
         Track snapshot = new Track(id, title, artist,
-                durationMs > 0 ? durationMs / 1000L : 0L);
+                durationMs > 0 ? durationMs / 1000L : 0L, -1, "", "", album);
 
         watch.setVisibility(View.VISIBLE);
         nowTitle.setText(snapshot.title);
@@ -413,9 +414,9 @@ public final class MainActivity extends Activity {
                             MediaItem active = player.getCurrentMediaItem();
                             if (active == null || !id.equals(active.mediaId)) return;
 
-                            current = found;
-                            nowTitle.setText(found.track.title);
-                            showMeta(found.track, snapshot);
+                            current = withAlbumMetadata(found, snapshot);
+                            nowTitle.setText(current.track.title);
+                            showMeta(current.track, snapshot);
                             labels();
                             if (smartMix.isActive()) {
                                 show("MORE LIKE THIS", cards(smartMix.relatedTracks(), true),
@@ -1306,7 +1307,8 @@ public final class MainActivity extends Activity {
                     // The engine owns expiry-aware caching. Never reuse a Resolved
                     // object directly from the Activity's preparation marker.
                     preparedTracks.remove(t.id);
-                    final Resolved found = engine.resolve(t.id);
+                    final Resolved resolved = engine.resolve(t.id);
+                    final Resolved found = withAlbumMetadata(resolved, t);
                     main.post(() -> {
                         if (mine != playRequest) return;
                         current = found;
@@ -1367,6 +1369,16 @@ public final class MainActivity extends Activity {
         }, "Playback is busy. Try again shortly.");
     }
 
+    private static Resolved withAlbumMetadata(Resolved resolved, Track fallback) {
+        if (resolved == null || resolved.track == null || fallback == null
+                || fallback.albumTitle.isEmpty() || !resolved.track.albumTitle.isEmpty()) {
+            return resolved;
+        }
+        Track enriched = resolved.track.withAlbumTitle(fallback.albumTitle);
+        return new Resolved(enriched, resolved.sources, resolved.videos, resolved.captions,
+                resolved.backend);
+    }
+
     private void play(long atMs) {
         if (player == null || current == null) return;
         int wanted = library.maxHeight();
@@ -1400,6 +1412,7 @@ public final class MainActivity extends Activity {
                 .setMediaMetadata(new MediaMetadata.Builder()
                         .setTitle(current.track.title)
                         .setArtist(current.track.artist)
+                        .setAlbumTitle(current.track.albumTitle)
                         .setArtworkUri(Uri.parse("https://i.ytimg.com/vi/" + current.track.id + "/hqdefault.jpg"))
                         .build())
                 .build();

@@ -126,3 +126,8 @@ Smart Mix now timestamps explicit local listening outcomes and gradually decays 
 ## V25 — Smart Mix Lifecycle Intelligence
 
 See `V25_CHANGELOG.md` for the lifecycle guard, stale-result protections, and deterministic tests.
+
+
+## V26 — Smart Mix Recording Intelligence
+
+See `V26_CHANGELOG.md` for album-aware recording identity, explicit variant evidence, and backward-compatible metadata persistence.

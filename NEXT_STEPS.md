@@ -78,3 +78,12 @@ Do not merge this branch into `main` without explicit approval.
 - On-device validate Activity recreation during playback, stale discovery after track/intent/session changes, disabled Smart Music Autoplay during refill, and manual queue precedence.
 - Confirm ordinary video autoplay remains independent and V24 intent learning still stores only bounded local aggregates.
 - Do not claim physical-device validation until tested on hardware; preserve the existing no-raw-history and no-popularity-relevance constraints.
+
+
+## Next after Smart Mix Recording Intelligence V26
+
+- Run `git diff --check`, `bash test.sh`, and GitHub Actions Android debug/release builds plus release lint.
+- On-device validate album metadata restoration, duplicate cross-upload filtering, cover/remix/live/remaster/edit preservation, and unknown-metadata fallback.
+- Confirm existing library records without `albumTitle` load unchanged and new album metadata remains local.
+- Do not infer albums or genres from title/channel/query text; do not use view counts or popularity as musical relevance.
+- Preserve V25 stale-discovery lifecycle guards, manual queue priority, Smart Music Autoplay default-on behavior, and independent video autoplay.

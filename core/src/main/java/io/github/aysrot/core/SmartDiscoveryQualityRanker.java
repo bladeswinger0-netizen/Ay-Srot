@@ -122,6 +122,7 @@ public final class SmartDiscoveryQualityRanker {
         if (track.artist != null && !track.artist.trim().isEmpty()) score += 1.0;
         if (track.durationSeconds > 0) score += 0.5;
         if (track.channelId != null && !track.channelId.isEmpty()) score += 0.5;
+        if (track.albumTitle != null && !track.albumTitle.isEmpty()) score += 0.5;
         return score;
     }
 
@@ -146,7 +147,7 @@ public final class SmartDiscoveryQualityRanker {
                 }
             }
             return relevance + Math.min(60.0, supporting * 20.0)
-                    + Math.min(3.0, metadata) * 3.0;
+                    + Math.min(3.5, metadata) * 3.0;
         }
     }
 }

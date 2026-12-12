@@ -4,7 +4,7 @@ package io.github.aysrot.core;
 
 /** One search result. Views, upload date and channel id are optional: unknown is -1, "" and "". */
 public final class Track {
-    public final String id, title, artist;
+    public final String id, title, artist, albumTitle;
     public final long durationSeconds;
     /** View count, or -1 when the source did not report one. */
     public final long viewCount;
@@ -23,6 +23,12 @@ public final class Track {
 
     public Track(String id, String title, String artist, long durationSeconds, long viewCount, String uploadDate,
                  String channelId) {
+        this(id, title, artist, durationSeconds, viewCount, uploadDate, channelId, "");
+    }
+
+    /** Full metadata constructor; album is optional and never inferred from title text. */
+    public Track(String id, String title, String artist, long durationSeconds, long viewCount, String uploadDate,
+                 String channelId, String albumTitle) {
         this.id = id;
         this.title = title == null ? "" : title;
         this.artist = artist == null ? "" : artist;
@@ -30,5 +36,11 @@ public final class Track {
         this.viewCount = viewCount < 0 ? -1 : viewCount;
         this.uploadDate = uploadDate == null ? "" : uploadDate.trim();
         this.channelId = channelId != null && Ids.CHANNEL.matcher(channelId).matches() ? channelId : "";
+        this.albumTitle = albumTitle == null ? "" : albumTitle.trim();
+    }
+
+    /** Copy with trusted album metadata supplied by the active media item or saved library. */
+    public Track withAlbumTitle(String value) {
+        return new Track(id, title, artist, durationSeconds, viewCount, uploadDate, channelId, value);
     }
 }

@@ -59,7 +59,8 @@ final class Library {
                 out.add(new Track(id, o.optString("title"), o.optString("artist"),
                         Math.max(0, o.optLong("duration")),
                         o.has("views") ? o.optLong("views", -1) : -1,
-                        o.optString("uploadDate", ""), o.optString("channelId", "")));
+                        o.optString("uploadDate", ""), o.optString("channelId", ""),
+                        o.optString("albumTitle", "")));
             } catch (JSONException ignored) {
                 // Ignore an invalid individual entry without losing valid entries.
             }
@@ -73,7 +74,8 @@ final class Library {
             for (Track t : tracks.subList(0, Math.min(tracks.size(), LIMIT))) {
                 a.put(new JSONObject().put("id", t.id).put("title", t.title)
                         .put("artist", t.artist).put("duration", t.durationSeconds)
-                        .put("views", t.viewCount).put("uploadDate", t.uploadDate).put("channelId", t.channelId));
+                        .put("views", t.viewCount).put("uploadDate", t.uploadDate).put("channelId", t.channelId)
+                        .put("albumTitle", t.albumTitle));
             }
         } catch (JSONException e) {
             return;

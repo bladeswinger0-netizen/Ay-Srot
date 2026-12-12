@@ -1020,6 +1020,59 @@ public final class CoreTest {
                         new Track("identityLongA", "Midnight City", "M83", 240),
                         new Track("identityLongB", "Midnight City Audio", "M83", 270)),
                 "recording identity keeps materially different durations separate");
+        check(!RecordingIdentity.sameRecording(
+                        new Track("identityAlbumA", "Midnight City", "M83", 240,
+                                -1, "", "", "Hurry Up, We're Dreaming"),
+                        new Track("identityAlbumB", "Midnight City Official Audio", "M83", 241,
+                                -1, "", "", "Different Album")),
+                "recording identity rejects conflicting known album metadata");
+        check(RecordingIdentity.sameRecording(
+                        new Track("identityAlbumC", "Midnight City", "M83", 240,
+                                -1, "", "", "Hurry Up, We're Dreaming"),
+                        new Track("identityAlbumD", "Midnight City Official Audio", "M83 Topic", 241,
+                                -1, "", "", "hurry up we're dreaming")),
+                "recording identity normalizes matching album metadata");
+        check(RecordingIdentity.sameRecording(
+                        new Track("identityAlbumE", "Midnight City", "M83", 240,
+                                -1, "", "", "Hurry Up, We're Dreaming"),
+                        new Track("identityAlbumF", "Midnight City Official Audio", "M83", 241)),
+                "missing album metadata remains unknown rather than conflicting");
+        Track albumCopy = new Track("albumCopy01", "Track", "Artist", 180).withAlbumTitle("Album");
+        check(albumCopy.albumTitle.equals("Album")
+                        && new Track("albumCopy02", "Track", "Artist", 180).albumTitle.isEmpty(),
+                "album enrichment creates an immutable metadata copy");
+        RecordingVariant coverVariant = RecordingVariant.of(
+                new Track("variantCover1", "Song Cover", "Artist", 200));
+        RecordingVariant remixVariant = RecordingVariant.of(
+                new Track("variantRemix1", "Song Remix", "Artist", 200));
+        RecordingVariant remasterVariant = RecordingVariant.of(
+                new Track("variantMaster1", "Song Remastered", "Artist", 200));
+        RecordingVariant editVariant = RecordingVariant.of(
+                new Track("variantEdit001", "Song Radio Edit", "Artist", 200));
+        RecordingVariant extendedVariant = RecordingVariant.of(
+                new Track("variantExt001", "Song Extended Mix", "Artist", 200));
+        RecordingVariant demoVariant = RecordingVariant.of(
+                new Track("variantDemo001", "Song Demo", "Artist", 200));
+        check(coverVariant.isCover() && remixVariant.isRemix() && remasterVariant.isRemaster()
+                        && editVariant.isEdited() && extendedVariant.isExtended() && demoVariant.isDemo(),
+                "variant classifier exposes cover, remix, remaster, edit, extended and demo evidence");
+        check(!editVariant.compatibleWith(extendedVariant),
+                "variant classifier separates radio edits from extended mixes");
+        check(!RecordingIdentity.sameRecording(
+                        new Track("identityRemixA", "Song Remix", "Artist", 200),
+                        new Track("identityRemixB", "Song", "Artist", 200)),
+                "recording identity never merges an explicitly labelled remix with the base title");
+        check(!RecordingIdentity.sameRecording(
+                        new Track("identityEditA", "Song Radio Edit", "Artist", 200),
+                        new Track("identityEditB", "Song Extended Mix", "Artist", 200)),
+                "recording identity keeps radio edits and extended mixes separate");
+        check(!RecordingIdentity.sameRecording(
+                        new Track("identityCoverA", "Song Cover", "Cover Artist", 200),
+                        new Track("identityCoverB", "Song", "Artist", 200)),
+                "recording identity never merges an explicitly labelled cover with the original artist cut");
+        check(RecordingVariant.of(new Track("variantUnknown1", "Song", "Artist", 200))
+                        .compatibleWith(remixVariant),
+                "unlabelled variant remains unknown instead of being assumed original");
 
         // Smart Mix planner: bounded additions, manual priority, diversity and stale pruning.
         String channelA = "UC1234567890123456789012";
