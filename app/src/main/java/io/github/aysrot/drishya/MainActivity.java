@@ -1447,50 +1447,77 @@ public final class MainActivity extends Activity {
 
     private boolean play(long atMs) {
         if (player == null || current == null) return false;
-        int wanted = library.maxHeight();
-        VideoSource video = wanted == 0 ? null : current.video(wanted);
-        AudioSource audio = current.best(256);
-        if (video == null && audio == null) {
-            VideoSource only = current.video(720);
-            video = only;
-        }
-        if (video == null && audio == null) {
-            status("No playable format for this video.");
+
+        try {
+            int wanted = library.maxHeight();
+            VideoSource video = wanted == 0 ? null : current.video(wanted);
+            AudioSource audio = current.best(256);
+
+            if (video == null && audio == null) {
+                VideoSource only = current.video(720);
+                video = only;
+            }
+            if (video == null && audio == null) {
+                status("No playable format for this video.");
+                return false;
+            }
+
+            Uri uri = Uri.parse(video != null ? video.url : audio.url);
+            Bundle extras = new Bundle();
+
+            if (video != null && !video.hasAudio) {
+                extras.putString(StreamFactory.AUDIO, audio.url);
+            }
+
+            Map<String, String> headers = video == null ? audio.headers
+                    : !video.headers.isEmpty() || video.hasAudio
+                    ? video.headers : audio.headers;
+
+            Bundle h = new Bundle();
+            for (Map.Entry<String, String> e : headers.entrySet()) {
+                h.putString(e.getKey(), e.getValue());
+            }
+            extras.putBundle(StreamFactory.HEADERS, h);
+
+            if (captionIndex >= 0 && captionIndex < current.captions.size()) {
+                Caption c = current.captions.get(captionIndex);
+                extras.putString(StreamFactory.CAPTION_URL, c.url);
+                extras.putString(StreamFactory.CAPTION_LANG, c.language);
+                extras.putString(StreamFactory.CAPTION_NAME, c.name);
+            }
+
+            MediaItem item = new MediaItem.Builder()
+                    .setMediaId(current.track.id)
+                    .setUri(uri)
+                    .setRequestMetadata(
+                            new MediaItem.RequestMetadata.Builder()
+                                    .setMediaUri(uri)
+                                    .setExtras(extras)
+                                    .build())
+                    .setMediaMetadata(
+                            new MediaMetadata.Builder()
+                                    .setTitle(current.track.title)
+                                    .setArtist(current.track.artist)
+                                    .setAlbumTitle(current.track.albumTitle)
+                                    .setArtworkUri(Uri.parse(
+                                            "https://i.ytimg.com/vi/"
+                                                    + current.track.id
+                                                    + "/hqdefault.jpg"))
+                                    .build())
+                    .build();
+
+            player.setRepeatMode(
+                    loop ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
+            player.setMediaItem(item, atMs);
+            player.prepare();
+            player.play();
+
+            // Successful command submission is not playback confirmation.
+            return true;
+        } catch (RuntimeException e) {
+            status("Could not start playback. Try another quality.");
             return false;
         }
-
-        Uri uri = Uri.parse(video != null ? video.url : audio.url);
-        Bundle extras = new Bundle();
-        if (video != null && !video.hasAudio) extras.putString(StreamFactory.AUDIO, audio.url);
-        Map<String, String> headers = video == null ? audio.headers
-                : !video.headers.isEmpty() || video.hasAudio ? video.headers : audio.headers;
-        Bundle h = new Bundle();
-        for (Map.Entry<String, String> e : headers.entrySet()) h.putString(e.getKey(), e.getValue());
-        extras.putBundle(StreamFactory.HEADERS, h);
-        if (captionIndex >= 0 && captionIndex < current.captions.size()) {
-            Caption c = current.captions.get(captionIndex);
-            extras.putString(StreamFactory.CAPTION_URL, c.url);
-            extras.putString(StreamFactory.CAPTION_LANG, c.language);
-            extras.putString(StreamFactory.CAPTION_NAME, c.name);
-        }
-
-        MediaItem item = new MediaItem.Builder()
-                .setMediaId(current.track.id)
-                .setUri(uri)
-                .setRequestMetadata(new MediaItem.RequestMetadata.Builder().setMediaUri(uri).setExtras(extras).build())
-                .setMediaMetadata(new MediaMetadata.Builder()
-                        .setTitle(current.track.title)
-                        .setArtist(current.track.artist)
-                        .setAlbumTitle(current.track.albumTitle)
-                        .setArtworkUri(Uri.parse("https://i.ytimg.com/vi/" + current.track.id + "/hqdefault.jpg"))
-                        .build())
-                .build();
-        player.setRepeatMode(loop ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
-        player.setMediaItem(item, atMs);
-        player.prepare();
-        player.play();
-        // Current quality is shown in the in-player settings menu, not in the action row.
-        return true;
     }
 
     private int freshRecommendationCount(List<Track> candidates, String currentId,
