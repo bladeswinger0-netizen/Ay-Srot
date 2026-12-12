@@ -87,3 +87,12 @@ Do not merge this branch into `main` without explicit approval.
 - Confirm existing library records without `albumTitle` load unchanged and new album metadata remains local.
 - Do not infer albums or genres from title/channel/query text; do not use view counts or popularity as musical relevance.
 - Preserve V25 stale-discovery lifecycle guards, manual queue priority, Smart Music Autoplay default-on behavior, and independent video autoplay.
+
+
+## Next after Smart Mix Discovery Metadata Enrichment V27
+
+- Reconcile this V27 source package against the green V26 commit before importing; apply only the intended files.
+- Run `git diff --check`, `bash test.sh`, and GitHub Actions debug/release builds plus release lint.
+- Verify duplicate provider IDs enrich only missing metadata and preserve first-known conflicts.
+- On-device validate that richer candidate metadata survives automatic queue insertion and playback restoration.
+- Keep provider IDs as the merge boundary; do not infer genre or recording identity, use popularity as relevance, or upload raw listening history.

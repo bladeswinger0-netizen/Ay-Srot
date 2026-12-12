@@ -778,6 +778,40 @@ public final class CoreTest {
                 null, 10, 3);
         check(sameWeakFamily.get(0).id.equals("weakAcross0001"),
                 "repeated weak probes from one family do not create corroboration bonuses");
+
+        Track sparseDiscovery = new Track("enrichCandidate01", "Discovered Track", "", 0);
+        Track richDiscovery = new Track("enrichCandidate01", "Discovered Track",
+                "Known Artist", 214, -1, "", "UC3234567890123456789012", "Known Album");
+        List<Track> enrichedDiscovery = SmartDiscoveryQualityRanker.rank(null, Arrays.asList(
+                new SmartDiscoveryQualityRanker.ProbeBatch("precise discovery",
+                        Collections.singletonList(sparseDiscovery),
+                        SmartDiscoveryQualityRanker.ProbeKind.PRECISE),
+                new SmartDiscoveryQualityRanker.ProbeBatch("related discovery",
+                        Collections.singletonList(richDiscovery),
+                        SmartDiscoveryQualityRanker.ProbeKind.RELATED)),
+                null, 5, 3);
+        check(enrichedDiscovery.size() == 1
+                        && enrichedDiscovery.get(0).artist.equals("Known Artist")
+                        && enrichedDiscovery.get(0).durationSeconds == 214
+                        && enrichedDiscovery.get(0).channelId.equals("UC3234567890123456789012")
+                        && enrichedDiscovery.get(0).albumTitle.equals("Known Album"),
+                "duplicate discovery results enrich missing metadata on the returned candidate");
+
+        Track knownAlbumDiscovery = new Track("enrichConflict001", "Conflict Track",
+                "Known Artist", 180, -1, "", "", "First Album");
+        Track conflictingAlbumDiscovery = new Track("enrichConflict001", "Conflict Track",
+                "Known Artist", 180, -1, "", "", "Conflicting Album");
+        List<Track> conflictDiscovery = SmartDiscoveryQualityRanker.rank(null, Arrays.asList(
+                new SmartDiscoveryQualityRanker.ProbeBatch("first discovery",
+                        Collections.singletonList(knownAlbumDiscovery),
+                        SmartDiscoveryQualityRanker.ProbeKind.PRECISE),
+                new SmartDiscoveryQualityRanker.ProbeBatch("second discovery",
+                        Collections.singletonList(conflictingAlbumDiscovery),
+                        SmartDiscoveryQualityRanker.ProbeKind.RELATED)),
+                null, 5, 3);
+        check(conflictDiscovery.size() == 1
+                        && conflictDiscovery.get(0).albumTitle.equals("First Album"),
+                "discovery enrichment never overwrites conflicting known metadata");
         check(SmartDiscoveryQualityRanker.ProbeKind.RELATED
                         == new SmartDiscoveryQualityRanker.ProbeBatch("M83 similar songs",
                                 Collections.<Track>emptyList()).kind,

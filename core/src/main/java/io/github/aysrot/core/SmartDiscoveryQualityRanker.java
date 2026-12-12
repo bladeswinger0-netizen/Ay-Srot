@@ -71,11 +71,13 @@ public final class SmartDiscoveryQualityRanker {
                 if (score == null) {
                     score = new Score(track, order++);
                     scores.put(track.id, score);
+                } else {
+                    score.track = enrichMissingMetadata(score.track, track);
                 }
                 score.relevance = Math.max(score.relevance,
                         (1000.0 / (rankPosition + 1)) * probe.kind.weight);
                 score.probeKinds.add(probe.kind);
-                score.metadata = Math.max(score.metadata, metadataConfidence(track));
+                score.metadata = Math.max(score.metadata, metadataConfidence(score.track));
             }
         }
 
@@ -116,6 +118,29 @@ public final class SmartDiscoveryQualityRanker {
                 .replaceAll("\\s+", " ");
     }
 
+    /**
+     * Merge only missing descriptive fields from another result for the same provider ID.
+     * First-known values win: a later probe cannot silently replace conflicting metadata.
+     * Popularity and upload-date fields are carried only when absent and never affect ranking.
+     */
+    private static Track enrichMissingMetadata(Track known, Track incoming) {
+        if (known == null) return incoming;
+        if (incoming == null) return known;
+        String title = present(known.title) ? known.title : incoming.title;
+        String artist = present(known.artist) ? known.artist : incoming.artist;
+        long duration = known.durationSeconds > 0
+                ? known.durationSeconds : incoming.durationSeconds;
+        String channel = present(known.channelId) ? known.channelId : incoming.channelId;
+        String album = present(known.albumTitle) ? known.albumTitle : incoming.albumTitle;
+        long views = known.viewCount >= 0 ? known.viewCount : incoming.viewCount;
+        String uploadDate = present(known.uploadDate) ? known.uploadDate : incoming.uploadDate;
+        return new Track(known.id, title, artist, duration, views, uploadDate, channel, album);
+    }
+
+    private static boolean present(String value) {
+        return value != null && !value.trim().isEmpty();
+    }
+
     private static double metadataConfidence(Track track) {
         double score = 0.0;
         if (track.title != null && !track.title.trim().isEmpty()) score += 1.0;
@@ -127,7 +152,7 @@ public final class SmartDiscoveryQualityRanker {
     }
 
     private static final class Score {
-        final Track track;
+        Track track;
         final int order;
         double relevance;
         final Set<ProbeKind> probeKinds = new HashSet<>();

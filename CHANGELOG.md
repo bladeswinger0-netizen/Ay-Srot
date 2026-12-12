@@ -1,5 +1,11 @@
 # Changelog
 
+## Smart Mix discovery metadata enrichment (V27)
+- Duplicate candidates returned by separate discovery probes now fill missing descriptive metadata from later results sharing the exact provider track ID.
+- First-known values win; conflicting known values are preserved rather than silently overwritten.
+- Added deterministic regression coverage; views and upload dates do not affect Smart Mix relevance.
+
+
 ## Smart Mix explicit intent continuity and calibrated discovery (V23)
 - Added a listener-selected Smart Mix intent: Similar Tracks (default), More from This Artist, or Discover New Artists.
 - Persisted the choice locally and carried it through Activity restoration, background discovery and automatic queue handoffs; changing intent cancels stale discovery and rebuilds only the automatic Mix recommendations.
