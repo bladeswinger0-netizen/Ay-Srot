@@ -346,6 +346,7 @@ public final class MainActivity extends Activity {
         library = new Library(this);
         smartMix.restore(library.musicSession(), library.recentMusicIds(),
                 library.smartMixRelated(), library.smartMixQueue());
+        smartMix.setIntent(library.smartMixIntent());
         queue.addAll(library.queueTracks());
         if (queue.size() > 200) {
             while (queue.size() > 200) queue.remove(queue.size() - 1);
@@ -1263,6 +1264,7 @@ public final class MainActivity extends Activity {
         int browsing = ++listRequest;
         final List<String> recentMusicSnapshot = music
                 ? new ArrayList<>(smartMix.playedIds()) : Collections.emptyList();
+        final io.github.aysrot.core.SmartMixIntent discoveryIntent = smartMix.intent();
         current = null;
         retried = false;
         captionIndex = -1;
@@ -1296,7 +1298,7 @@ public final class MainActivity extends Activity {
                     // Probe precise and broadened queries in a stable order. Discovery is
                     // best-effort: an unavailable probe never interrupts playback.
                     for (String discoveryQuery :
-                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(found.track)) {
+                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(found.track, discoveryIntent)) {
                         if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) >= 12
                                 || more.size() >= 60) break;
                         try {
@@ -1421,6 +1423,7 @@ public final class MainActivity extends Activity {
         final Track sourceTrack = current.track;
         final String trackId = sourceTrack.id;
         final List<String> recentSnapshot = new ArrayList<>(smartMix.playedIds());
+        final io.github.aysrot.core.SmartMixIntent discoveryIntent = smartMix.intent();
 
         try {
             browseWork.execute(() -> {
@@ -1432,7 +1435,7 @@ public final class MainActivity extends Activity {
                     List<String> excluded = new ArrayList<>(recentSnapshot);
                     excluded.add(trackId);
                     for (String discoveryQuery :
-                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(sourceTrack)) {
+                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(sourceTrack, discoveryIntent)) {
                         try {
                             List<Track> batch = engine.search(discoveryQuery, 20);
                             if (batch == null || batch.isEmpty()) continue;
@@ -1793,6 +1796,32 @@ public final class MainActivity extends Activity {
         smartAutoplay.setFocusable(true);
         smartAutoplay.setChecked(library.smartAutoplay());
         content.addView(smartAutoplay);
+        TextView mixIntent = text("Smart Mix intent · " + library.smartMixIntent().label(), 14, GOLD);
+        mixIntent.setPadding(0, dp(12), 0, dp(8));
+        mixIntent.setOnClickListener(v -> {
+            io.github.aysrot.core.SmartMixIntent[] choices =
+                    io.github.aysrot.core.SmartMixIntent.values();
+            String[] labels = new String[choices.length];
+            for (int i = 0; i < choices.length; i++) labels[i] = choices[i].label();
+            new AlertDialog.Builder(this).setTitle("Smart Mix listening intent")
+                    .setSingleChoiceItems(labels, library.smartMixIntent().ordinal(), (dialog, which) -> {
+                        io.github.aysrot.core.SmartMixIntent selected = choices[which];
+                        library.smartMixIntent(selected);
+                        smartMix.setIntent(selected);
+                        mixIntent.setText("Smart Mix intent · " + selected.label());
+                        smartDiscovery.reset();
+                        smartMix.clearRecommendations();
+                        saveSmartMixState();
+                        if (smartMix.isActive() && library.smartAutoplay()
+                                && player != null && player.isPlaying()) {
+                            main.removeCallbacks(smartRefillTick);
+                            replenishSmartQueue();
+                            main.postDelayed(smartRefillTick, 15_000L);
+                        }
+                        dialog.dismiss();
+                    }).setNegativeButton("Cancel", null).show();
+        });
+        content.addView(mixIntent);
         TextView quality = text(getString(R.string.default_quality, qualityLabel(library.maxHeight())), 14, GOLD);
         quality.setPadding(0, dp(12), 0, dp(8));
         quality.setOnClickListener(v -> {

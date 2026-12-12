@@ -17,6 +17,7 @@ public final class SmartMixSession {
     public static final int MAX_RELATED_TRACKS = 40;
 
     private boolean active;
+    private SmartMixIntent intent = SmartMixIntent.SIMILAR_TRACKS;
     private final List<String> playedIds = new ArrayList<>();
     private final List<Track> relatedTracks = new ArrayList<>();
     private final List<Track> queue = new ArrayList<>();
@@ -47,6 +48,13 @@ public final class SmartMixSession {
     }
 
     public boolean isActive() { return active; }
+
+    /** The explicit discovery direction survives automatic track transitions. */
+    public SmartMixIntent intent() { return intent; }
+
+    public void setIntent(SmartMixIntent intent) {
+        this.intent = intent == null ? SmartMixIntent.SIMILAR_TRACKS : intent;
+    }
 
     public void setActive(boolean active) {
         this.active = active;

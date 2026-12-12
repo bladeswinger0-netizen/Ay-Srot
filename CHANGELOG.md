@@ -1,5 +1,11 @@
 # Changelog
 
+## Smart Mix explicit intent continuity and calibrated discovery (V23)
+- Added a listener-selected Smart Mix intent: Similar Tracks (default), More from This Artist, or Discover New Artists.
+- Persisted the choice locally and carried it through Activity restoration, background discovery and automatic queue handoffs; changing intent cancels stale discovery and rebuilds only the automatic Mix recommendations.
+- Calibrated corroboration by independent evidence family and family strength. Repeated weak fallbacks cannot accumulate extra votes or outweigh a precise match.
+- Kept all three intent modes deterministic and metadata-safe; no mood/focus inference, popularity scoring or raw listening-history upload.
+
 ## Smart Mix confidence-aware feedback and queue recovery (V22)
 - Dampened sparse feedback until three listening outcomes accumulate, preventing one save or skip from exerting disproportionate ranking influence.
 - Kept the evidence scale bounded and deterministic; repeated outcomes reach full confidence without making feedback permanent.

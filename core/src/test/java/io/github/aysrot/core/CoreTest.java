@@ -693,6 +693,17 @@ public final class CoreTest {
         check(SmartMixDiscoveryPlan.queries(null).isEmpty()
                         && SmartMixDiscoveryPlan.queries(new Track("planTrack0004", "", "", 1)).isEmpty(),
                 "Smart Mix skips missing metadata safely");
+        check(SmartMixDiscoveryPlan.queries(
+                        new Track("planTrack0005", "Midnight City", "M83", 240),
+                        SmartMixIntent.MORE_FROM_ARTIST).get(0).equals("M83 songs"),
+                "explicit artist intent puts the artist catalog first");
+        check(SmartMixDiscoveryPlan.queries(
+                        new Track("planTrack0006", "Midnight City", "M83", 240),
+                        SmartMixIntent.DISCOVER_ARTISTS).get(0).equals("M83 similar artists songs"),
+                "explicit discovery intent starts with a new-artist probe");
+        check(SmartMixIntent.fromStored("unknown-value") == SmartMixIntent.SIMILAR_TRACKS
+                        && SmartMixIntent.fromStored("MORE_FROM_ARTIST") == SmartMixIntent.MORE_FROM_ARTIST,
+                "Smart Mix intent restores safely and defaults legacy installs to similar tracks");
 
         // Smart discovery quality combines probe agreement, metadata confidence and channel diversity.
         Track qualityCurrent = new Track("qualityCurrent01", "Midnight City", "M83", 240);
@@ -737,6 +748,36 @@ public final class CoreTest {
                 null, 10, 2);
         check(sourceWeighted.get(0).id.equals("qualityAgreed01"),
                 "precise probes outweigh broad artist fallback evidence");
+        Track preciseOnly = new Track("preciseOnly0001", "A precise match", "Artist P", 200,
+                -1, "", "UC1234567890123456789014");
+        Track weakCorroborated = new Track("weakAcross0001", "A broad fallback", "Artist W", 200,
+                -1, "", "UC1234567890123456789015");
+        List<Track> calibrated = SmartDiscoveryQualityRanker.rank(null, Arrays.asList(
+                new SmartDiscoveryQualityRanker.ProbeBatch("precise phrase",
+                        Collections.singletonList(preciseOnly),
+                        SmartDiscoveryQualityRanker.ProbeKind.PRECISE),
+                new SmartDiscoveryQualityRanker.ProbeBatch("Artist W songs",
+                        Collections.singletonList(weakCorroborated),
+                        SmartDiscoveryQualityRanker.ProbeKind.ARTIST_FALLBACK),
+                new SmartDiscoveryQualityRanker.ProbeBatch("A broad fallback",
+                        Collections.singletonList(weakCorroborated),
+                        SmartDiscoveryQualityRanker.ProbeKind.TITLE_FALLBACK),
+                new SmartDiscoveryQualityRanker.ProbeBatch("Artist W similar artists songs",
+                        Collections.singletonList(weakCorroborated),
+                        SmartDiscoveryQualityRanker.ProbeKind.EXPLORATION)),
+                null, 10, 3);
+        check(calibrated.size() == 2 && calibrated.get(0).id.equals("preciseOnly0001"),
+                "several weak independent fallback families cannot outweigh a precise match");
+        List<Track> sameWeakFamily = SmartDiscoveryQualityRanker.rank(null, Arrays.asList(
+                new SmartDiscoveryQualityRanker.ProbeBatch("Artist W songs",
+                        Collections.singletonList(weakCorroborated),
+                        SmartDiscoveryQualityRanker.ProbeKind.ARTIST_FALLBACK),
+                new SmartDiscoveryQualityRanker.ProbeBatch("Artist W tracks songs",
+                        Collections.singletonList(preciseOnly),
+                        SmartDiscoveryQualityRanker.ProbeKind.ARTIST_FALLBACK)),
+                null, 10, 3);
+        check(sameWeakFamily.get(0).id.equals("weakAcross0001"),
+                "repeated weak probes from one family do not create corroboration bonuses");
         check(SmartDiscoveryQualityRanker.ProbeKind.RELATED
                         == new SmartDiscoveryQualityRanker.ProbeBatch("M83 similar songs",
                                 Collections.<Track>emptyList()).kind,
@@ -1188,6 +1229,9 @@ public final class CoreTest {
                         && session.playedIds().get(0).equals("sessionOld")
                         && session.relatedTracks().size() == 2 && session.queue().size() == 2,
                 "Smart Mix session restores independent state in persisted order");
+        session.setIntent(SmartMixIntent.DISCOVER_ARTISTS);
+        check(session.intent() == SmartMixIntent.DISCOVER_ARTISTS,
+                "Smart Mix session retains the explicit discovery intent");
         session.rememberPlayed("sessionOld");
         check(session.playedIds().get(0).equals("sessionOld")
                         && session.playedIds().size() == 2,
@@ -1197,6 +1241,8 @@ public final class CoreTest {
         Track sessionNext = session.takeNext(playing, null, null);
         check(sessionNext != null && session.queue().size() == 1,
                 "Smart Mix session handoff consumes one eligible item");
+        check(session.intent() == SmartMixIntent.DISCOVER_ARTISTS,
+                "automatic queue handoff preserves the selected discovery intent");
         int relatedBefore = session.relatedTracks().size();
         check(session.appendRelated(Arrays.asList(mixA1, mixA2)) == 1
                         && session.relatedTracks().size() == relatedBefore + 1

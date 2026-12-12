@@ -55,9 +55,10 @@ Do not merge this branch into `main` without explicit approval.
 - Do not infer genre from title/channel text or use popularity/view counts as musical relevance.
 
 
-## Next after Smart Mix confidence-aware feedback V22
+## Next after Smart Mix explicit intent continuity V23
 
-- Validate V22 with the full licensing, Python bridge, Java core and GitHub Actions debug/release/lint gates.
-- On-device verify that a track with old rejection evidence can re-enter an already-populated automatic queue after the 30-day decay window; device testing remains outstanding.
-- Consider explicit user-selectable listening intent only as a separate UX change; do not infer focus or mood from playback telemetry.
-- Keep feedback local, bounded, confidence-damped and independent from popularity/view counts.
+- Run `git diff --check`, `bash test.sh`, and GitHub Actions Android debug/release builds plus release lint.
+- On-device verify each explicit intent mode, Activity restoration, intent changes during an in-flight refill, and automatic queue transitions; device testing remains outstanding.
+- Confirm changing intent clears only automatic Mix recommendations, leaves the manual queue untouched, and does not alter normal video autoplay.
+- Keep intent explicit and locally persisted; do not infer mood, focus or genre, and do not use popularity/view counts as musical relevance.
+- Keep feedback local, bounded, confidence-damped and time-decayed; never upload raw listening history.

@@ -19,7 +19,8 @@ public final class SmartDiscoveryQualityRanker {
 
     /** Search families are deliberately broader than literal query strings. */
     public enum ProbeKind {
-        PRECISE(1.00), RELATED(0.88), ARTIST_FALLBACK(0.76), TITLE_FALLBACK(0.62), OTHER(0.70);
+        PRECISE(1.00), RELATED(0.88), ARTIST_FALLBACK(0.76),
+        TITLE_FALLBACK(0.62), EXPLORATION(0.68), OTHER(0.70);
         final double weight;
         ProbeKind(double weight) { this.weight = weight; }
     }
@@ -99,6 +100,7 @@ public final class SmartDiscoveryQualityRanker {
 
     private static ProbeKind classify(String query, Track sourceTrack) {
         String value = normalize(query);
+        if (value.contains("similar artists")) return ProbeKind.EXPLORATION;
         if (value.contains("similar songs") || value.contains("related songs")) {
             return ProbeKind.RELATED;
         }
@@ -131,7 +133,19 @@ public final class SmartDiscoveryQualityRanker {
         double metadata;
         Score(Track track, int order) { this.track = track; this.order = order; }
         double value() {
-            return relevance + Math.min(3, Math.max(0, probeKinds.size() - 1)) * 45.0
+            // Only distinct evidence families corroborate. The bonus is weighted by
+            // family quality, so several weak fallbacks cannot outweigh a precise match.
+            double strongest = 0.0;
+            double supporting = 0.0;
+            for (ProbeKind kind : probeKinds) {
+                if (kind.weight > strongest) {
+                    supporting += strongest;
+                    strongest = kind.weight;
+                } else {
+                    supporting += kind.weight;
+                }
+            }
+            return relevance + Math.min(60.0, supporting * 20.0)
                     + Math.min(3.0, metadata) * 3.0;
         }
     }

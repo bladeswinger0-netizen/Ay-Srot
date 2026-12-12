@@ -447,6 +447,15 @@ final class Library {
     void autoplay(boolean on) { prefs.edit().putBoolean("autoplay", on).apply(); }
     boolean smartAutoplay() { return prefs.getBoolean("smart_autoplay", true); }
     void smartAutoplay(boolean on) { prefs.edit().putBoolean("smart_autoplay", on).apply(); }
+    io.github.aysrot.core.SmartMixIntent smartMixIntent() {
+        return io.github.aysrot.core.SmartMixIntent.fromStored(
+                prefs.getString("mix.intent", "SIMILAR_TRACKS"));
+    }
+    void smartMixIntent(io.github.aysrot.core.SmartMixIntent intent) {
+        io.github.aysrot.core.SmartMixIntent safe = intent == null
+                ? io.github.aysrot.core.SmartMixIntent.SIMILAR_TRACKS : intent;
+        prefs.edit().putString("mix.intent", safe.name()).apply();
+    }
 
     List<String> recentMusicIds() {
         List<String> out = new ArrayList<>();
