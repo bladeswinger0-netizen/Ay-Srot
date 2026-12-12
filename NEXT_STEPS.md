@@ -45,3 +45,11 @@ Do not merge this branch into `main` without explicit approval.
 - Verify V20 offline tests and GitHub Actions Android debug/release builds plus release lint.
 - On-device validate that recent repeated skips still lower a track, older evidence recovers naturally, likes/completions remain positive, and manual queue priority is unchanged.
 - Consider artist/genre-level learning only after the app has reliable structured genre metadata; do not infer genre from title tokens or persist raw search history.
+
+
+## Next after Smart Mix Intent-aware Feedback v21
+
+- Verify offline tests and GitHub Actions Android debug/release builds plus release lint.
+- On-device validate early skips, mid-track skips, late skips, natural completion, and unknown-duration tracks.
+- Confirm legacy V20 feedback loads unchanged, local feedback remains capped at 100 IDs, and 30-day decay still permits recovery.
+- Do not infer genre from title/channel text or use popularity/view counts as musical relevance.

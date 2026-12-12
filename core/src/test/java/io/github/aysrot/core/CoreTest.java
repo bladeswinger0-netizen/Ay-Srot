@@ -886,6 +886,16 @@ public final class CoreTest {
                 "an explicit saved-track preference raises recommendation relevance");
         check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 100)) == 1.5,
                 "explicit preference influence is capped against runaway learning");
+        SmartMixFeedback.Stats earlySkip = new SmartMixFeedback.Stats(0, 0, 0, 1, 0L);
+        SmartMixFeedback.Stats ordinarySkip = new SmartMixFeedback.Stats(1, 0, 0, 0, 0L);
+        check(SmartMixFeedback.adjustment(earlySkip) < SmartMixFeedback.adjustment(ordinarySkip),
+                "an early deliberate skip carries stronger negative evidence than a normal skip");
+        check(!SmartMixFeedback.isRejected(earlySkip)
+                        && SmartMixFeedback.isRejected(new SmartMixFeedback.Stats(0, 0, 0, 2, 0L)),
+                "one early skip is not enough to reject, while repeated early skips can be");
+        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0, 2, 0L))
+                        == SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(3, 0, 0)),
+                "early skip weighting is deterministic and compatible with legacy skip scale");
         check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0))
                         == SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0)),
                 "legacy feedback records remain behaviorally compatible");

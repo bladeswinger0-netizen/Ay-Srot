@@ -1564,11 +1564,14 @@ public final class MainActivity extends Activity {
     private void next(boolean userSkip) {
         if (smartMix.isActive() && current != null && library != null) {
             boolean nearCompletion = !userSkip;
+            boolean earlySkip = false;
             if (userSkip && player != null && current.track.durationSeconds > 0) {
                 long durationMs = current.track.durationSeconds * 1000L;
-                nearCompletion = player.getCurrentPosition() >= (durationMs * 8L / 10L);
+                long positionMs = Math.max(0L, player.getCurrentPosition());
+                nearCompletion = positionMs >= (durationMs * 8L / 10L);
+                earlySkip = positionMs < (durationMs / 5L);
             }
-            library.recordSmartFeedback(current.track.id, nearCompletion);
+            library.recordSmartFeedback(current.track.id, nearCompletion, earlySkip);
         }
         // Explicitly queued tracks always take priority.
         Track pick = queue.isEmpty() ? null : queue.remove(0);

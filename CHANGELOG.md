@@ -97,3 +97,8 @@
 ## V20 — Adaptive feedback decay
 
 Smart Mix now timestamps explicit local listening outcomes and gradually decays their influence with a 30-day half-life. Repeated-skip suppression can recover naturally rather than becoming permanent, while legacy records remain compatible and existing bounded local storage is preserved.
+
+## V21 — Intent-aware Smart Mix feedback
+
+- Early deliberate skips now carry stronger negative evidence than mid-track skips; one skip alone never rejects a track.
+- Feedback remains local, bounded, time-decayed, and compatible with V20 records.
