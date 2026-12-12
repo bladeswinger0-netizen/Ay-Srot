@@ -121,6 +121,8 @@ public final class MainActivity extends Activity {
     private boolean retried, fullscreen, loop;
     private int transientRetryCount;
     private Runnable transientRetry;
+    private boolean transientRecoveryStatusPending;
+    private int transientRecoveryRequest = -1;
     // Captions: index into current.captions, -1 = off. Sleep timer: pauses playback when it fires.
     private int captionIndex = -1;
     private long sleepEndsAt;
@@ -239,11 +241,17 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    private void clearTransientRecoveryStatus() {
+        transientRecoveryStatusPending = false;
+        transientRecoveryRequest = -1;
+    }
+
     private void cancelTransientRetry(boolean resetAttempts) {
         if (transientRetry != null) {
             main.removeCallbacks(transientRetry);
             transientRetry = null;
         }
+        clearTransientRecoveryStatus();
         if (resetAttempts) transientRetryCount = 0;
     }
 
@@ -279,8 +287,19 @@ public final class MainActivity extends Activity {
                 main.removeCallbacks(smartRefillTick);
                 main.postDelayed(smartRefillTick, 15_000L);
             }
-            if (!playing) getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            else confirmPendingQueuePlayback();
+            if (!playing) {
+                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                confirmPendingQueuePlayback();
+                if (transientRecoveryStatusPending
+                        && transientRecoveryRequest == playRequest
+                        && current != null
+                        && TextUtils.equals(status.getText(),
+                                "Connection interrupted. Retrying once…")) {
+                    clearTransientRecoveryStatus();
+                    status("");
+                }
+            }
         }
 
         // Online links expire; fetch fresh ones once and carry on from the same moment.
@@ -289,13 +308,23 @@ public final class MainActivity extends Activity {
 
             // One bounded retry for clearly transient network failures.
             // Keep manual queue transactions pending until recovery completes.
-            if (isTransientNetworkError(error) && transientRetryCount < 1) {
+            if (isTransientNetworkError(error)) {
+                if (transientRetryCount >= 1) {
+                    cancelTransientRetry(false);
+                    pendingQueueTransaction.cancel();
+                    status("Network recovery failed. Try another quality.");
+                    return;
+                }
+
                 transientRetryCount++;
                 final String id = current.track.id;
                 final long at = player.getCurrentPosition();
                 final int mine = playRequest;
 
                 cancelTransientRetry(false);
+                transientRecoveryStatusPending = true;
+                transientRecoveryRequest = mine;
+
                 transientRetry = () -> {
                     transientRetry = null;
                     if (mine != playRequest || current == null || player == null
@@ -304,6 +333,7 @@ public final class MainActivity extends Activity {
                     if (play(at)) {
                         confirmPendingQueuePlayback();
                     } else {
+                        clearTransientRecoveryStatus();
                         pendingQueueTransaction.cancel();
                         status("Network recovery failed. Try another quality.");
                     }
@@ -312,6 +342,9 @@ public final class MainActivity extends Activity {
                 status("Connection interrupted. Retrying once…");
                 return;
             }
+
+            // A different error supersedes any scheduled transient retry.
+            cancelTransientRetry(false);
 
             // Only expired/forbidden stream URLs justify fetching a fresh stream.
             if (!isExpiredStreamResponse(error)) {
@@ -354,6 +387,7 @@ public final class MainActivity extends Activity {
                             main.post(() -> {
                                 if (mine == playRequest && current != null
                                         && id.equals(current.track.id)) {
+                                    clearTransientRecoveryStatus();
                                     pendingQueueTransaction.cancel();
                                     status(message(e));
                                 }
@@ -362,6 +396,7 @@ public final class MainActivity extends Activity {
                             main.post(() -> {
                                 if (mine == playRequest && current != null
                                         && id.equals(current.track.id)) {
+                                    clearTransientRecoveryStatus();
                                     pendingQueueTransaction.cancel();
                                     status("Could not refresh the stream. Try another quality.");
                                 }
@@ -372,6 +407,7 @@ public final class MainActivity extends Activity {
             } catch (RejectedExecutionException e) {
                 if (mine == playRequest && current != null
                         && id.equals(current.track.id)) {
+                    clearTransientRecoveryStatus();
                     status("Playback recovery is busy. Try another quality.");
                 }
             }
