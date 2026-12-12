@@ -26,6 +26,8 @@ class YoutubeDL:
                 "formats": [
             dict(base, url="https://x.test/a?expire=4000000000&sig=a%3Db+c", abr=130.2, http_headers={"User-Agent": "UA/1.0 (x; y)"}),
             dict(base, url="https://x.test/b", abr=48),
-            dict(base, url="https://x.test/video", vcodec="vp9", acodec="none", ext="mp4", height=720),
-            dict(base, url="https://x.test/muxed", vcodec="avc1", acodec="mp4a", ext="mp4", height=360),
+            dict(base, url="https://x.test/video", vcodec="vp9", acodec="none", ext="mp4", height=720,
+                 http_headers={"Referer": "https://video.example/", "X-Video": "video-only"}),
+            dict(base, url="https://x.test/muxed", vcodec="avc1", acodec="mp4a", ext="mp4", height=360,
+                 http_headers={"X-Video": "muxed-only"}),
             dict(base, url="https://x.test/hls", protocol="m3u8_native", abr=300)]}

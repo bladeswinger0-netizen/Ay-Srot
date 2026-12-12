@@ -71,7 +71,16 @@ public final class SetuBackend implements Backend {
         String url = null, mime = "";
         int kbps = 0;
         Map<String, String> headers = new LinkedHashMap<>();
+        String videoUrl = null;
+        int videoHeight = 0;
+        boolean videoHasAudio = false;
+        Map<String, String> videoHeaders = new LinkedHashMap<>();
         for (String[] f : get("/resolve?id=" + encode(id))) {
+            if (videoUrl != null && !f[0].equals("VH")) {
+                videos.add(new VideoSource(videoUrl, videoHeight, videoHasAudio, videoHeaders));
+                videoUrl = null;
+                videoHeaders = new LinkedHashMap<>();
+            }
             if (f[0].equals("T") && f.length == 8) {
                 track = track(f);
             } else if (f[0].equals("C") && f.length == 5) {
@@ -83,10 +92,17 @@ public final class SetuBackend implements Backend {
                 kbps = (int) number(f[3]);
                 headers = new LinkedHashMap<>();
             } else if (f[0].equals("V") && f.length == 4) {
-                videos.add(new VideoSource(f[1], (int) number(f[2]), f[3].equals("1"), null));
+                videoUrl = f[1];
+                videoHeight = (int) number(f[2]);
+                videoHasAudio = f[3].equals("1");
+            } else if (f[0].equals("VH") && f.length == 3) {
+                if (videoUrl != null) videoHeaders.put(f[1], f[2]);
             } else if (f[0].equals("H") && f.length == 3) {
                 headers.put(f[1], f[2]);
             }
+        }
+        if (videoUrl != null) {
+            videos.add(new VideoSource(videoUrl, videoHeight, videoHasAudio, videoHeaders));
         }
         if (url != null) sources.add(new AudioSource(url, mime, kbps, headers));
         if (track == null) throw new ResolveException(Kind.BROKEN, "Setu sent no track");
@@ -260,6 +276,7 @@ public final class SetuBackend implements Backend {
             case "P":
                 return f.length == 4 && optionalIntegerField(f[3]);
             case "H":
+            case "VH":
                 return f.length == 3;
             case "V":
                 return f.length == 4

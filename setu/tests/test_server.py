@@ -94,7 +94,13 @@ class ServerTest(unittest.TestCase):
 
     def test_only_direct_audio(self):
         body = self.get("/resolve?id=abcdefghijk")[2]
-        self.assertEqual(sum(l.startswith("S\t") for l in body.splitlines()), 2)
+        lines = body.splitlines()
+        self.assertEqual(sum(line.startswith("S\t") for line in lines), 2)
+        self.assertTrue(any(line.startswith("H\tUser-Agent\t") for line in lines))
+        self.assertIn("VH\tReferer\thttps://video.example/", lines)
+        self.assertIn("VH\tX-Video\tvideo-only", lines)
+        self.assertIn("VH\tX-Video\tmuxed-only", lines)
+        self.assertNotIn("H\tReferer\thttps://video.example/", lines)
 
     def test_typed_error(self):
         status, headers, _ = self.get("/resolve?id=privatevid0")

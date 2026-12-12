@@ -640,6 +640,14 @@ public final class CoreTest {
             check(real.sources.get(0).headers.get("User-Agent").equals("UA/1.0 (x; y)"), "headers");
             check(real.videos.size() == 2 && real.videos.get(0).height == 720 && !real.videos.get(0).hasAudio
                     && real.videos.get(1).hasAudio, "wire video");
+            check("https://video.example/".equals(real.videos.get(0).headers.get("Referer"))
+                    && "video-only".equals(real.videos.get(0).headers.get("X-Video")),
+                    "wire video-only headers");
+            check("muxed-only".equals(real.videos.get(1).headers.get("X-Video")),
+                    "wire muxed video headers");
+            check(!real.sources.get(0).headers.containsKey("Referer")
+                    && "UA/1.0 (x; y)".equals(real.sources.get(0).headers.get("User-Agent")),
+                    "wire audio headers remain independent");
             try { s.resolve("privatevid0"); check(false, "private"); }
             catch (ResolveException e) { check(e.kind == Kind.UNAVAILABLE, "typed over wire"); }
             try { new SetuBackend(url, "wrong").search("x", 1); check(false, "auth"); }

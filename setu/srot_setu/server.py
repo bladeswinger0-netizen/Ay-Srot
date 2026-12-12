@@ -171,6 +171,8 @@ def resolve(video_id):
         if (f.get("vcodec") not in (None, "none") and f.get("height")
                 and f.get("protocol") in ("http", "https") and f.get("url")):
             rows.append(row("V", f["url"], f["height"], int(f.get("acodec") not in (None, "none"))))
+            for name, value in (f.get("http_headers") or {}).items():
+                rows.append(row("VH", name, value))
     for c in captions_of(info):
         rows.append(row("C", c["url"], c["language"], c["name"], int(c["auto"])))
     return rows

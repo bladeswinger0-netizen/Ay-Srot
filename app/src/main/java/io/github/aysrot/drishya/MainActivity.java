@@ -1559,15 +1559,20 @@ public final class MainActivity extends Activity {
                 extras.putString(StreamFactory.AUDIO, audio.url);
             }
 
-            Map<String, String> headers = video == null ? audio.headers
-                    : !video.headers.isEmpty() || video.hasAudio
-                    ? video.headers : audio.headers;
-
+            Map<String, String> headers = video == null ? audio.headers : video.headers;
             Bundle h = new Bundle();
             for (Map.Entry<String, String> e : headers.entrySet()) {
                 h.putString(e.getKey(), e.getValue());
             }
             extras.putBundle(StreamFactory.HEADERS, h);
+
+            if (video != null && !video.hasAudio) {
+                Bundle audioHeaders = new Bundle();
+                for (Map.Entry<String, String> e : audio.headers.entrySet()) {
+                    audioHeaders.putString(e.getKey(), e.getValue());
+                }
+                extras.putBundle(StreamFactory.AUDIO_HEADERS, audioHeaders);
+            }
 
             if (captionIndex >= 0 && captionIndex < current.captions.size()) {
                 Caption c = current.captions.get(captionIndex);

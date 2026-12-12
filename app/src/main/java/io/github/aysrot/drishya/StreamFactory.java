@@ -29,60 +29,73 @@ final class StreamFactory implements MediaSource.Factory {
 
     static final String AUDIO = "audio";
     static final String HEADERS = "headers";
-    /** The one caption to show, if any. Sent in extras because the session strips subtitle settings. */
+    static final String AUDIO_HEADERS = "audioHeaders";
     static final String CAPTION_URL = "captionUrl", CAPTION_LANG = "captionLang", CAPTION_NAME = "captionName";
 
-    @Override
-    public MediaSource createMediaSource(MediaItem item) {
-        Bundle extras = item.requestMetadata.extras;
-        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+    private static DefaultHttpDataSource.Factory httpFactory(Bundle headers) {
+        DefaultHttpDataSource.Factory factory = new DefaultHttpDataSource.Factory()
                 .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:153.0) Gecko/20100101 Firefox/153.0")
                 .setAllowCrossProtocolRedirects(false)
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000);
+        if (headers != null) {
+            Map<String, String> map = new HashMap<>();
+            for (String key : headers.keySet()) map.put(key, headers.getString(key, ""));
+            factory.setDefaultRequestProperties(map);
+        }
+        return factory;
+    }
+
+    private void configure(ProgressiveMediaSource.Factory factory) {
+        if (drmSessionManagerProvider != null) factory.setDrmSessionManagerProvider(drmSessionManagerProvider);
+        if (loadErrorHandlingPolicy != null) factory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);
+    }
+
+    @Override
+    public MediaSource createMediaSource(MediaItem item) {
+        Bundle extras = item.requestMetadata.extras;
         String audio = null, captionUrl = null, captionLang = "", captionName = "";
+        Bundle mainHeaders = null, audioHeaders = null;
         if (extras != null) {
             audio = extras.getString(AUDIO);
             captionUrl = extras.getString(CAPTION_URL);
             captionLang = extras.getString(CAPTION_LANG, "");
             captionName = extras.getString(CAPTION_NAME, "");
-            Bundle headers = extras.getBundle(HEADERS);
-            if (headers != null) {
-                Map<String, String> map = new HashMap<>();
-                for (String key : headers.keySet()) map.put(key, headers.getString(key, ""));
-                http.setDefaultRequestProperties(map);
-            }
+            mainHeaders = extras.getBundle(HEADERS);
+            audioHeaders = extras.getBundle(AUDIO_HEADERS);
         }
-        ProgressiveMediaSource.Factory progressive = new ProgressiveMediaSource.Factory(http);
-        if (drmSessionManagerProvider != null) {
-            progressive.setDrmSessionManagerProvider(drmSessionManagerProvider);
-        }
-        if (loadErrorHandlingPolicy != null) {
-            progressive.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);
-        }
+
+        DefaultHttpDataSource.Factory mainHttp = httpFactory(mainHeaders);
+        ProgressiveMediaSource.Factory mainProgressive = new ProgressiveMediaSource.Factory(mainHttp);
+        configure(mainProgressive);
+
         MediaSource main;
         if (captionUrl == null) {
-            main = progressive.createMediaSource(item);
+            main = mainProgressive.createMediaSource(item);
         } else {
-            // The stock factory knows how to attach and parse a WebVTT track.
             MediaItem.SubtitleConfiguration caption = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(captionUrl))
                     .setMimeType(MimeTypes.TEXT_VTT)
                     .setLanguage(captionLang.isEmpty() ? null : captionLang)
                     .setLabel(captionName.isEmpty() ? null : captionName)
                     .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
                     .build();
-            DefaultMediaSourceFactory subtitleFactory = new DefaultMediaSourceFactory(http);
-            if (drmSessionManagerProvider != null) {
-                subtitleFactory.setDrmSessionManagerProvider(drmSessionManagerProvider);
-            }
-            if (loadErrorHandlingPolicy != null) {
-                subtitleFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);
-            }
+            DefaultMediaSourceFactory subtitleFactory = new DefaultMediaSourceFactory(mainHttp);
+            if (drmSessionManagerProvider != null) subtitleFactory.setDrmSessionManagerProvider(drmSessionManagerProvider);
+            if (loadErrorHandlingPolicy != null) subtitleFactory.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy);
             main = subtitleFactory.createMediaSource(
                     item.buildUpon().setSubtitleConfigurations(Collections.singletonList(caption)).build());
         }
+
         if (audio == null) return main;
-        return new MergingMediaSource(main, progressive.createMediaSource(MediaItem.fromUri(Uri.parse(audio))));
+
+        // Preserve old queued items that have only the shared HEADERS bundle.
+        Bundle effectiveAudioHeaders = audioHeaders != null ? audioHeaders : mainHeaders;
+        DefaultHttpDataSource.Factory audioHttp = httpFactory(effectiveAudioHeaders);
+        ProgressiveMediaSource.Factory audioProgressive = new ProgressiveMediaSource.Factory(audioHttp);
+        configure(audioProgressive);
+        MediaSource separateAudio = audioProgressive.createMediaSource(
+                MediaItem.fromUri(Uri.parse(audio)));
+        return new MergingMediaSource(main, separateAudio);
     }
 
     @Override
