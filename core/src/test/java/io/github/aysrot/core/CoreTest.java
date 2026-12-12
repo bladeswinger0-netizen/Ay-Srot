@@ -1263,6 +1263,24 @@ public final class CoreTest {
                 "completion guard resets on a new media transition");
         check(!completionGuard.claim(null) && !completionGuard.claim(" "),
                 "completion guard rejects empty media identities");
+        // Queue consumption is committed by identity after successful playback.
+        List<String> transactionalQueue = new ArrayList<>();
+        String queuedFirst = new String("duplicate-track");
+        String queuedSecond = new String("duplicate-track");
+        transactionalQueue.add(queuedFirst);
+        transactionalQueue.add(queuedSecond);
+        Collections.swap(transactionalQueue, 0, 1);
+        check(QueueSelection.commit(transactionalQueue, queuedSecond)
+                        && transactionalQueue.size() == 1
+                        && transactionalQueue.get(0) == queuedFirst,
+                "queue commit removes the exact selected entry after reordering");
+        check(!QueueSelection.commit(transactionalQueue, new String("duplicate-track"))
+                        && transactionalQueue.size() == 1,
+                "queue commit preserves equal but distinct entries");
+        check(!QueueSelection.commit(transactionalQueue, queuedSecond)
+                        && transactionalQueue.size() == 1,
+                "queue commit preserves entries already removed before completion");
+
 
         // Smart discovery coordinator: one in-flight request, bounded attempts,
         // stale-result rejection, per-session deduplication and bounded output.

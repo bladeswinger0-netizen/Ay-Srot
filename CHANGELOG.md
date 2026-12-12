@@ -137,3 +137,11 @@ See `V25_CHANGELOG.md` for the lifecycle guard, stale-result protections, and de
 ## V26 — Smart Mix Recording Intelligence
 
 See `V26_CHANGELOG.md` for album-aware recording identity, explicit variant evidence, and backward-compatible metadata persistence.
+
+## V28 — Transactional playback queue
+
+- Queue entries are retained until playback is accepted.
+- Automatic and user-selected queue playback share deferred consumption.
+- Identity-based commits protect duplicate and reordered entries.
+- Matching Smart Mix entries are cleaned up only after successful automatic playback.
+- Added queue transaction regression tests.

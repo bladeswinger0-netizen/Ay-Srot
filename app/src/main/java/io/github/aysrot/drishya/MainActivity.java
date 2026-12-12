@@ -1001,7 +1001,7 @@ public final class MainActivity extends Activity {
         for (int i = 0; i < queue.size(); i++) {
             Track t = queue.get(i);
             out.add(new Row(t.title, Meta.join(t.artist, Meta.stats(t)), t.id,
-                    () -> { queue.remove(t); saveQueue(); open(t); showQueue(); }, () -> queueItemMenu(t)));
+                    () -> { openQueued(t); showQueue(); }, () -> queueItemMenu(t)));
         }
         show("UP NEXT · HOLD FOR OPTIONS", out, "Hold any video and choose Add to queue.");
     }
@@ -1011,11 +1011,14 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle(t.title).setItems(items, (d, which) -> {
             int at = queue.indexOf(t);
             if (at < 0) return;
-            if (which == 0) { queue.remove(t); open(t); }
-            else if (which == 1 && at > 0) Collections.swap(queue, at, at - 1);
-            else if (which == 2 && at < queue.size() - 1) Collections.swap(queue, at, at + 1);
-            else if (which == 3) queue.remove(t);
-            saveQueue();
+            if (which == 0) {
+                openQueued(t);
+            } else {
+                if (which == 1 && at > 0) Collections.swap(queue, at, at - 1);
+                else if (which == 2 && at < queue.size() - 1) Collections.swap(queue, at, at + 1);
+                else if (which == 3) queue.remove(t);
+                saveQueue();
+            }
             showQueue();
         }).show();
     }
@@ -1265,7 +1268,16 @@ public final class MainActivity extends Activity {
         open(t, music, automatic, false);
     }
 
+    private void openQueued(Track t) {
+        open(t, false, false, false, t);
+    }
+
     private void open(Track t, boolean music, boolean automatic, boolean fromSmartMix) {
+        open(t, music, automatic, fromSmartMix, null);
+    }
+
+    private void open(Track t, boolean music, boolean automatic,
+            boolean fromSmartMix, Track pendingQueueTrack) {
         currentFromSmartMix = music && fromSmartMix;
         currentSmartMixIntent = smartMix.intent();
         rememberCurrentMusicTrack();
@@ -1317,7 +1329,9 @@ public final class MainActivity extends Activity {
                         if (smartMix.isActive()) rememberCurrentMusicTrack();
                         library.watched(found.track);
                         labels();
-                        play(library.position(found.track.id));
+                        if (play(library.position(found.track.id))) {
+                            commitQueuedTrack(pendingQueueTrack, automatic);
+                        }
                         if (browsing == listRequest) status("");
                     });
 
@@ -1369,6 +1383,25 @@ public final class MainActivity extends Activity {
         }, "Playback is busy. Try again shortly.");
     }
 
+    private void commitQueuedTrack(Track selected, boolean automatic) {
+        if (selected == null) return;
+        if (!io.github.aysrot.core.QueueSelection.commit(queue, selected)) return;
+
+        boolean smartQueueChanged = false;
+        if (automatic && selected.id != null) {
+            for (int i = smartMix.queue().size() - 1; i >= 0; i--) {
+                Track queued = smartMix.queue().get(i);
+                if (queued != null && selected.id.equals(queued.id)) {
+                    smartMix.queue().remove(i);
+                    smartQueueChanged = true;
+                }
+            }
+        }
+
+        saveQueue();
+        if (smartQueueChanged) saveSmartMixState();
+    }
+
     private static Resolved withAlbumMetadata(Resolved resolved, Track fallback) {
         if (resolved == null || resolved.track == null || fallback == null
                 || fallback.albumTitle.isEmpty() || !resolved.track.albumTitle.isEmpty()) {
@@ -1379,8 +1412,8 @@ public final class MainActivity extends Activity {
                 resolved.backend);
     }
 
-    private void play(long atMs) {
-        if (player == null || current == null) return;
+    private boolean play(long atMs) {
+        if (player == null || current == null) return false;
         int wanted = library.maxHeight();
         VideoSource video = wanted == 0 ? null : current.video(wanted);
         AudioSource audio = current.best(256);
@@ -1388,7 +1421,10 @@ public final class MainActivity extends Activity {
             VideoSource only = current.video(720);
             video = only;
         }
-        if (video == null && audio == null) { status("No playable format for this video."); return; }
+        if (video == null && audio == null) {
+            status("No playable format for this video.");
+            return false;
+        }
 
         Uri uri = Uri.parse(video != null ? video.url : audio.url);
         Bundle extras = new Bundle();
@@ -1421,6 +1457,7 @@ public final class MainActivity extends Activity {
         player.prepare();
         player.play();
         // Current quality is shown in the in-player settings menu, not in the action row.
+        return true;
     }
 
     private int freshRecommendationCount(List<Track> candidates, String currentId,
@@ -1624,20 +1661,9 @@ public final class MainActivity extends Activity {
         }
         currentFromSmartMix = false;
         // Explicitly queued tracks always take priority.
-        Track pick = queue.isEmpty() ? null : queue.remove(0);
+        Track pick = queue.isEmpty() ? null : queue.get(0);
+        Track pendingQueueTrack = pick;
         boolean pickedFromSmartMix = false;
-        boolean smartQueueChanged = false;
-        if (pick != null && pick.id != null) {
-            for (int i = smartMix.queue().size() - 1; i >= 0; i--) {
-                Track queued = smartMix.queue().get(i);
-                if (queued != null && pick.id.equals(queued.id)) {
-                    smartMix.queue().remove(i);
-                    smartQueueChanged = true;
-                }
-            }
-        }
-        saveQueue();
-        if (smartQueueChanged) saveSmartMixState();
 
         if (pick == null && smartMix.isActive() && library.smartAutoplay()) {
             if (smartMix.queue().size() <= 5) addSmartTracks(smartMix.relatedTracks());
@@ -1663,7 +1689,13 @@ public final class MainActivity extends Activity {
             }
         }
 
-        if (pick != null) open(pick, smartMix.isActive(), true, pickedFromSmartMix);
+        if (pick != null) {
+            if (pendingQueueTrack != null) {
+                open(pick, smartMix.isActive(), true, pickedFromSmartMix, pendingQueueTrack);
+            } else {
+                open(pick, smartMix.isActive(), true, pickedFromSmartMix);
+            }
+        }
     }
 
     /** Stops playback, clears the loaded media and hides the player. Also cancels a video still loading. */
