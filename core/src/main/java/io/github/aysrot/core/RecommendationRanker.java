@@ -65,7 +65,9 @@ public final class RecommendationRanker {
                     || excluded.contains(candidate.id) || unique.containsKey(candidate.id)
                     || SmartMixFeedback.isRejected(
                             feedback == null ? null : feedback.get(candidate.id))
-                    || !currentVariant.compatibleWith(RecordingVariant.of(candidate))) {
+                    || !currentVariant.compatibleWith(RecordingVariant.of(candidate))
+                    || RecordingIdentity.sameRecording(current, candidate)
+                    || duplicatesAcceptedRecording(candidate, unique)) {
                 continue;
             }
 
@@ -89,6 +91,17 @@ public final class RecommendationRanker {
         List<Track> result = new ArrayList<>(scored.size());
         for (Scored item : scored) result.add(item.track);
         return result;
+    }
+
+    private static boolean duplicatesAcceptedRecording(Track candidate,
+                                                         Map<String, Scored> accepted) {
+        for (Scored item : accepted.values()) {
+            // Within one result batch, require matching publication metadata too;
+            // otherwise keep both so freshness and provider ordering remain meaningful.
+            if (item.track.uploadDate.equals(candidate.uploadDate)
+                    && RecordingIdentity.sameRecording(item.track, candidate)) return true;
+        }
+        return false;
     }
 
     private static double overlap(Set<String> left, Set<String> right) {

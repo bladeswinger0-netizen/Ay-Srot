@@ -873,9 +873,37 @@ public final class CoreTest {
         check(RecommendationRanker.rank(instrumentalCut,
                 Collections.singletonList(vocalCut), null).isEmpty(),
                 "variant ranker rejects instrumental-versus-vocal mismatch");
-        check(RecommendationRanker.rank(playing,
-                Collections.singletonList(new Track("unknownVariant1", "Midnight City", "M83", 240)), null).size() == 1,
-                "variant ranker treats unlabelled recordings as unknown, not conflicting");
+        check(RecordingVariant.of(playing).compatibleWith(RecordingVariant.of(
+                        new Track("unknownVariant1", "Midnight City", "M83", 240))),
+                "variant classifier treats unlabelled recordings as unknown, not conflicting");
+
+        // Recording identity: collapse only high-confidence cross-upload duplicates.
+        Track identityCurrent = new Track("identityCurrent1", "Midnight City", "M83", 240);
+        Track identityWrapper = new Track("identityWrapper1", "Midnight City (Official Audio)", "M83 - Topic", 242);
+        Track identityRemaster = new Track("identityRemaster1", "Midnight City Remastered", "M83", 240);
+        Track identityLive = new Track("identityLive0001", "Midnight City Live", "M83", 240);
+        Track identityCover = new Track("identityCover001", "Midnight City", "Cover Artist", 240);
+        List<Track> identityRanked = RecommendationRanker.rank(identityCurrent,
+                Arrays.asList(identityWrapper, identityRemaster, identityLive, identityCover), null);
+        check(identityRanked.size() == 3
+                        && identityRanked.get(0).id.equals("identityRemaster1")
+                        && identityRanked.get(1).id.equals("identityLive0001"),
+                "recording identity removes official-upload duplicates but preserves remaster, live and cover versions");
+        Track duplicateUpload = new Track("identityDuplicate1", "Midnight City Official Video", "M83", 241);
+        Track duplicateUploadTwo = new Track("identityDuplicate2", "Midnight City Audio", "M83 Topic", 243);
+        List<Track> duplicateUploads = RecommendationRanker.rank(
+                new Track("differentCurrent", "Outro", "M83", 240),
+                Arrays.asList(duplicateUpload, duplicateUploadTwo), null);
+        check(duplicateUploads.size() == 1 && duplicateUploads.get(0).id.equals("identityDuplicate1"),
+                "recording identity deduplicates equivalent uploads within one discovery batch");
+        check(!RecordingIdentity.sameRecording(
+                        new Track("identityUnknownA", "Midnight City", "M83", 0),
+                        new Track("identityUnknownB", "Midnight City Official Audio", "M83", 0)),
+                "recording identity does not merge tracks when duration is unknown");
+        check(!RecordingIdentity.sameRecording(
+                        new Track("identityLongA", "Midnight City", "M83", 240),
+                        new Track("identityLongB", "Midnight City Audio", "M83", 270)),
+                "recording identity keeps materially different durations separate");
 
         // Smart Mix planner: bounded additions, manual priority, diversity and stale pruning.
         String channelA = "UC1234567890123456789012";
