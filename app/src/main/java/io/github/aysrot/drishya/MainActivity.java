@@ -1508,16 +1508,11 @@ public final class MainActivity extends Activity {
             }
         }
 
-        // Then Smart Mix, respecting its separate default-on setting.
+        // Then Smart Mix, using the same rejection/diversity policy as handoff.
+        // Peeking must not consume or reorder the persisted automatic queue.
         if (candidate == null && musicSession && library.smartAutoplay()) {
-            for (Track item : smartQueue) {
-                if (item != null && item.id != null && !item.id.isEmpty()
-                        && !played.contains(item.id)
-                        && !item.id.equals(current.track.id)) {
-                    candidate = item;
-                    break;
-                }
-            }
+            candidate = io.github.aysrot.core.SmartMixBrain.peekNext(
+                    smartQueue, current.track, played, queue, library.smartFeedback());
         }
 
         // Finally, use the ranked related list when autoplay is enabled.

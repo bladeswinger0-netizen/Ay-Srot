@@ -29,6 +29,14 @@ public final class SmartMixBrain {
                 manualQueue, feedback);
     }
 
+    /** Peeks at the next eligible item for preparation without consuming the queue. */
+    public static Track peekNext(List<Track> smartQueue, Track current,
+                                 List<String> playedIds, List<Track> manualQueue,
+                                 Map<String, SmartMixFeedback.Stats> feedback) {
+        return SmartMixPlanner.peekNext(
+                smartQueue, current, playedIds, manualQueue, feedback);
+    }
+
     /** Consumes the next eligible automatic item, preserving manual queue priority. */
     public static Track takeNext(List<Track> smartQueue, Track current,
                                  List<String> playedIds, List<Track> manualQueue) {

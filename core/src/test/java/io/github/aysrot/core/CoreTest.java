@@ -997,6 +997,18 @@ public final class CoreTest {
         check(restoredNext != null && restoredNext.id.equals(rejectedTrack.id),
                 "restored positive feedback makes a track eligible again");
 
+        List<Track> preparationQueue = new ArrayList<>(
+                Arrays.asList(rejectedTrack, acceptedTrack));
+        Track preparedNext = SmartMixBrain.peekNext(
+                preparationQueue, null, Collections.<String>emptyList(),
+                null, rejectionFeedback);
+        check(preparedNext != null && preparedNext.id.equals(acceptedTrack.id),
+                "advance preparation skips tracks rejected by current feedback");
+        check(preparationQueue.size() == 2
+                        && preparationQueue.get(0).id.equals(rejectedTrack.id)
+                        && preparationQueue.get(1).id.equals(acceptedTrack.id),
+                "advance preparation peeks without consuming or reordering the queue");
+
         // Completion callbacks may be delivered repeatedly; claim each item once.
         PlaybackCompletionGuard completionGuard = new PlaybackCompletionGuard();
         check(completionGuard.claim("completedTrack01"),

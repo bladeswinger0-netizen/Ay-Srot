@@ -72,6 +72,18 @@ public final class SmartMixPlanner {
         return added;
     }
 
+    /**
+     * Peeks at the next eligible automatic item using the exact handoff policy.
+     * The caller's queue is never mutated; this is suitable for advance preparation.
+     */
+    public static Track peekNext(List<Track> smartQueue, Track current,
+                                 List<String> playedIds, List<Track> manualQueue,
+                                 Map<String, SmartMixFeedback.Stats> feedback) {
+        if (smartQueue == null || smartQueue.isEmpty()) return null;
+        return takeNext(new java.util.ArrayList<>(smartQueue), current,
+                playedIds, manualQueue, feedback);
+    }
+
     /** Backwards-compatible queue handoff without listening feedback. */
     public static Track takeNext(List<Track> smartQueue, Track current,
                                  List<String> playedIds, List<Track> manualQueue) {
