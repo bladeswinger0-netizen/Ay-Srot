@@ -97,6 +97,14 @@ public final class SmartMixPlanner {
     public static Track takeNext(List<Track> smartQueue, Track current,
                                  List<String> playedIds, List<Track> manualQueue,
                                  Map<String, SmartMixFeedback.Stats> feedback) {
+        return takeNext(smartQueue, current, playedIds, manualQueue, feedback,
+                System.currentTimeMillis());
+    }
+
+    /** Deterministic handoff variant; queued feedback rejection uses the same decay as ranking. */
+    public static Track takeNext(List<Track> smartQueue, Track current,
+                                 List<String> playedIds, List<Track> manualQueue,
+                                 Map<String, SmartMixFeedback.Stats> feedback, long nowMillis) {
         if (smartQueue == null || smartQueue.isEmpty()) return null;
         Set<String> played = new HashSet<>();
         if (playedIds != null) {
@@ -117,7 +125,8 @@ public final class SmartMixPlanner {
                     || (current != null && candidate.id.equals(current.id))
                     || manual.contains(candidate.id)
                     || SmartMixFeedback.isRejected(
-                            feedback == null ? null : feedback.get(candidate.id))) {
+                            feedback == null ? null : feedback.get(candidate.id), nowMillis,
+                            SmartMixFeedback.DEFAULT_HALF_LIFE_MILLIS)) {
                 smartQueue.remove(i);
                 continue;
             }

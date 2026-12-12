@@ -1,3 +1,11 @@
+# Changelog
+
+## Smart Mix confidence-aware feedback and queue recovery (V22)
+- Dampened sparse feedback until three listening outcomes accumulate, preventing one save or skip from exerting disproportionate ranking influence.
+- Kept the evidence scale bounded and deterministic; repeated outcomes reach full confidence without making feedback permanent.
+- Made automatic queue handoff apply the same 30-day feedback decay as recommendation ranking, so stale rejections can recover instead of remaining trapped in an already-filled queue.
+- Added a clock-injected queue-selection path and regression coverage for sparse evidence, confidence growth and stale queue recovery.
+
 ## Smart Mix discovery evidence and controlled exploration (V19)
 - Discovery probes are classified by evidence family; precise title/artist probes outweigh broad related-song, artist and title fallbacks.
 - Corroboration is counted across distinct probe families rather than superficial query-string variations.

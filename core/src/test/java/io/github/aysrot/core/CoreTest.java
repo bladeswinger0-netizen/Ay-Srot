@@ -882,20 +882,26 @@ public final class CoreTest {
         check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(100, 0)) == -3.0
                         && SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 100)) == 1.0,
                 "feedback influence is capped against runaway learning");
-        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 1)) == 0.30,
-                "an explicit saved-track preference raises recommendation relevance");
+        check(Math.abs(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 1)) - 0.10) < 0.000001,
+                "a single explicit save is positive but confidence-damped evidence");
+        check(SmartMixFeedback.confidence(new SmartMixFeedback.Stats(0, 0, 1)) < 1.0
+                        && SmartMixFeedback.confidence(new SmartMixFeedback.Stats(1, 1, 1)) == 1.0,
+                "feedback confidence grows to full strength after three observations");
         check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 100)) == 1.5,
                 "explicit preference influence is capped against runaway learning");
         SmartMixFeedback.Stats earlySkip = new SmartMixFeedback.Stats(0, 0, 0, 1, 0L);
         SmartMixFeedback.Stats ordinarySkip = new SmartMixFeedback.Stats(1, 0, 0, 0, 0L);
         check(SmartMixFeedback.adjustment(earlySkip) < SmartMixFeedback.adjustment(ordinarySkip),
                 "an early deliberate skip carries stronger negative evidence than a normal skip");
+        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0, 3, 0L))
+                        < SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0, 1, 0L)),
+                "repeated early skips accumulate stronger confidence-weighted evidence");
         check(!SmartMixFeedback.isRejected(earlySkip)
                         && SmartMixFeedback.isRejected(new SmartMixFeedback.Stats(0, 0, 0, 2, 0L)),
                 "one early skip is not enough to reject, while repeated early skips can be");
-        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0, 2, 0L))
-                        == SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(3, 0, 0)),
-                "early skip weighting is deterministic and compatible with legacy skip scale");
+        check(SmartMixFeedback.confidence(new SmartMixFeedback.Stats(0, 0, 0, 2, 0L))
+                        < SmartMixFeedback.confidence(new SmartMixFeedback.Stats(3, 0, 0)),
+                "two early skips remain less certain than three independent outcomes");
         check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0))
                         == SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0)),
                 "legacy feedback records remain behaviorally compatible");
@@ -1085,6 +1091,16 @@ public final class CoreTest {
                 "queue handoff prunes rejected tracks before playback");
         check(rejectionQueue.isEmpty(),
                 "queue handoff removes rejected and selected entries");
+
+        long queueNow = 2_100_000_000_000L;
+        SmartMixFeedback.Stats staleQueueRejection = new SmartMixFeedback.Stats(6, 0, 0,
+                queueNow - SmartMixFeedback.DEFAULT_HALF_LIFE_MILLIS * 5L);
+        List<Track> recoveredQueue = new ArrayList<>(Collections.singletonList(rejectedTrack));
+        Track recoveredNext = SmartMixPlanner.takeNext(recoveredQueue, null,
+                Collections.<String>emptyList(), null,
+                Collections.singletonMap(rejectedTrack.id, staleQueueRejection), queueNow);
+        check(recoveredNext != null && recoveredNext.id.equals(rejectedTrack.id),
+                "automatic queue handoff allows tracks back after feedback decays");
 
         List<Track> restoredQueue = new ArrayList<>(
                 Collections.singletonList(rejectedTrack));

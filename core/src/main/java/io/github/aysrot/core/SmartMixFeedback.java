@@ -53,7 +53,7 @@ public final class SmartMixFeedback {
         return adjustmentFromWeighted(stats == null ? 0.0
                         : stats.skips + stats.earlySkips * 1.5,
                 stats == null ? 0.0 : stats.completions,
-                stats == null ? 0.0 : stats.likes);
+                stats == null ? 0.0 : stats.likes) * confidence(stats);
     }
 
     /** Decays old outcomes with a configurable half-life; future timestamps are treated as now. */
@@ -61,13 +61,24 @@ public final class SmartMixFeedback {
         if (stats == null || stats.updatedAtMillis <= 0L) return adjustment(stats);
         double factor = decayFactor(stats, nowMillis, halfLifeMillis);
         return adjustmentFromWeighted((stats.skips + stats.earlySkips * 1.5) * factor,
-                stats.completions * factor, stats.likes * factor);
+                stats.completions * factor, stats.likes * factor) * confidence(stats);
     }
 
     private static double decayFactor(Stats stats, long nowMillis, long halfLifeMillis) {
         if (halfLifeMillis <= 0L || nowMillis <= stats.updatedAtMillis) return 1.0;
         double age = (double) (nowMillis - stats.updatedAtMillis);
         return Math.pow(0.5, age / (double) halfLifeMillis);
+    }
+
+    /**
+     * Confidence rises with independent listening outcomes and reaches full strength
+     * after three observations. Sparse feedback is useful, but deliberately gentle.
+     */
+    public static double confidence(Stats stats) {
+        if (stats == null) return 0.0;
+        long observations = (long) stats.skips + stats.earlySkips
+                + stats.completions + stats.likes;
+        return Math.min(1.0, observations / 3.0);
     }
 
     private static double adjustmentFromWeighted(double skips, double completions, double likes) {

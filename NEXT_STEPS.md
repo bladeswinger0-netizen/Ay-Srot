@@ -53,3 +53,11 @@ Do not merge this branch into `main` without explicit approval.
 - On-device validate early skips, mid-track skips, late skips, natural completion, and unknown-duration tracks.
 - Confirm legacy V20 feedback loads unchanged, local feedback remains capped at 100 IDs, and 30-day decay still permits recovery.
 - Do not infer genre from title/channel text or use popularity/view counts as musical relevance.
+
+
+## Next after Smart Mix confidence-aware feedback V22
+
+- Validate V22 with the full licensing, Python bridge, Java core and GitHub Actions debug/release/lint gates.
+- On-device verify that a track with old rejection evidence can re-enter an already-populated automatic queue after the 30-day decay window; device testing remains outstanding.
+- Consider explicit user-selectable listening intent only as a separate UX change; do not infer focus or mood from playback telemetry.
+- Keep feedback local, bounded, confidence-damped and independent from popularity/view counts.
