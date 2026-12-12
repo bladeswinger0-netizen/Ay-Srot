@@ -1221,6 +1221,43 @@ public final class CoreTest {
                         && discovery.attempts() == 1,
                 "discovery failure releases the slot without resetting retry accounting");
 
+        // V24: intent adaptation is confidence-gated, time-decayed and suggestion-only.
+        java.util.Map<SmartMixIntent, SmartMixIntentAdvisor.Stats> intentOutcomes =
+                new java.util.EnumMap<>(SmartMixIntent.class);
+        long intentNow = 200L * 24L * 60L * 60L * 1000L;
+        intentOutcomes.put(SmartMixIntent.SIMILAR_TRACKS,
+                new SmartMixIntentAdvisor.Stats(2, 4, intentNow));
+        intentOutcomes.put(SmartMixIntent.MORE_FROM_ARTIST,
+                new SmartMixIntentAdvisor.Stats(6, 0, intentNow));
+        check(SmartMixIntentAdvisor.suggest(SmartMixIntent.SIMILAR_TRACKS,
+                        intentOutcomes, intentNow) != null
+                        && SmartMixIntentAdvisor.suggest(SmartMixIntent.SIMILAR_TRACKS,
+                        intentOutcomes, intentNow).intent == SmartMixIntent.MORE_FROM_ARTIST,
+                "intent advisor suggests a clearly better supported direction");
+        check(SmartMixIntentAdvisor.suggest(SmartMixIntent.MORE_FROM_ARTIST,
+                        intentOutcomes, intentNow) == null,
+                "intent advisor never suggests replacing the listener's stronger selection");
+        intentOutcomes.put(SmartMixIntent.DISCOVER_ARTISTS,
+                new SmartMixIntentAdvisor.Stats(4, 0, intentNow));
+        check(SmartMixIntentAdvisor.suggest(SmartMixIntent.SIMILAR_TRACKS,
+                        intentOutcomes, intentNow) != null,
+                "intent advisor handles competing alternatives deterministically");
+        intentOutcomes.remove(SmartMixIntent.DISCOVER_ARTISTS);
+        intentOutcomes.put(SmartMixIntent.MORE_FROM_ARTIST,
+                new SmartMixIntentAdvisor.Stats(1, 0, intentNow));
+        check(SmartMixIntentAdvisor.suggest(SmartMixIntent.SIMILAR_TRACKS,
+                        intentOutcomes, intentNow) == null,
+                "sparse intent outcomes cannot trigger a suggestion");
+        intentOutcomes.remove(SmartMixIntent.DISCOVER_ARTISTS);
+        intentOutcomes.put(SmartMixIntent.MORE_FROM_ARTIST,
+                new SmartMixIntentAdvisor.Stats(6, 0, intentNow - 120L * 24L * 60L * 60L * 1000L));
+        check(SmartMixIntentAdvisor.suggest(SmartMixIntent.SIMILAR_TRACKS,
+                        intentOutcomes, intentNow) == null,
+                "old intent evidence decays before it can steer suggestions");
+        check(SmartMixIntentAdvisor.score(null, intentNow) == 0.5
+                        && SmartMixIntentAdvisor.confidence(null, intentNow) == 0.0,
+                "intent advisor starts neutral with no stored outcomes");
+
         // V17: SmartMixSession owns bounded lifecycle state and delegates queue policy.
         SmartMixSession session = new SmartMixSession();
         session.restore(true, Arrays.asList("sessionOld", "sessionCurrent"),

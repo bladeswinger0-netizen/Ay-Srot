@@ -116,3 +116,8 @@ Smart Mix now timestamps explicit local listening outcomes and gradually decays 
 
 - Early deliberate skips now carry stronger negative evidence than mid-track skips; one skip alone never rejects a track.
 - Feedback remains local, bounded, time-decayed, and compatible with V20 records.
+
+## V24
+
+- Added privacy-conscious adaptive Smart Mix intent suggestions based on bounded local outcomes from automatic Mix selections.
+- Intent suggestions are confidence-gated and time-decayed; the selected intent is never changed automatically.

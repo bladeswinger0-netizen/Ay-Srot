@@ -67,6 +67,8 @@ import io.github.aysrot.core.ResolveException;
 import io.github.aysrot.core.Resolved;
 import io.github.aysrot.core.SrotEngine;
 import io.github.aysrot.core.Track;
+import io.github.aysrot.core.SmartMixIntent;
+import io.github.aysrot.core.SmartMixIntentAdvisor;
 import io.github.aysrot.core.VideoSource;
 
 @UnstableApi
@@ -104,6 +106,8 @@ public final class MainActivity extends Activity {
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController player;
     private Resolved current;
+    private boolean currentFromSmartMix;
+    private SmartMixIntent currentSmartMixIntent = SmartMixIntent.SIMILAR_TRACKS;
     // Browsing and playback are counted apart so one never cancels the other.
     private int listRequest, playRequest;
     private boolean retried, fullscreen, loop;
@@ -758,6 +762,16 @@ public final class MainActivity extends Activity {
         return l;
     }
 
+    private String smartMixIntentAdvice() {
+        SmartMixIntentAdvisor.Suggestion suggestion = SmartMixIntentAdvisor.suggest(
+                library.smartMixIntent(), library.smartMixIntentOutcomes(), System.currentTimeMillis());
+        if (suggestion == null) {
+            return "Smart Mix learns from completed and skipped automatic Mix picks. Your selected intent stays in control.";
+        }
+        return "Recent Mix outcomes suggest trying “" + suggestion.intent.label()
+                + "”. This is only a suggestion; your current intent will not change automatically.";
+    }
+
     private TextView text(String s, int sp, int color) {
         TextView t = new TextView(this);
         t.setText(s);
@@ -1243,6 +1257,12 @@ public final class MainActivity extends Activity {
     private void open(Track t, boolean music) { open(t, music, false); }
 
     private void open(Track t, boolean music, boolean automatic) {
+        open(t, music, automatic, false);
+    }
+
+    private void open(Track t, boolean music, boolean automatic, boolean fromSmartMix) {
+        currentFromSmartMix = music && fromSmartMix;
+        currentSmartMixIntent = smartMix.intent();
         rememberCurrentMusicTrack();
         main.removeCallbacks(smartRefillTick);
         smartDiscovery.reset();
@@ -1575,9 +1595,14 @@ public final class MainActivity extends Activity {
                 earlySkip = positionMs < (durationMs / 5L);
             }
             library.recordSmartFeedback(current.track.id, nearCompletion, earlySkip);
+            if (currentFromSmartMix) {
+                library.recordSmartMixIntentOutcome(currentSmartMixIntent, nearCompletion);
+            }
         }
+        currentFromSmartMix = false;
         // Explicitly queued tracks always take priority.
         Track pick = queue.isEmpty() ? null : queue.remove(0);
+        boolean pickedFromSmartMix = false;
         boolean smartQueueChanged = false;
         if (pick != null && pick.id != null) {
             for (int i = smartMix.queue().size() - 1; i >= 0; i--) {
@@ -1596,6 +1621,7 @@ public final class MainActivity extends Activity {
             int before = smartMix.queue().size();
             pick = smartMix.takeNext(current == null ? null : current.track,
                     queue, library.smartFeedback());
+            pickedFromSmartMix = pick != null;
             if (pick != null || smartMix.queue().size() != before) saveSmartMixState();
         }
 
@@ -1608,12 +1634,13 @@ public final class MainActivity extends Activity {
                 if (t.id != null && !smartMix.playedIds().contains(t.id)
                         && (current == null || !t.id.equals(current.track.id))) {
                     pick = t;
+                    pickedFromSmartMix = smartMix.isActive();
                     break;
                 }
             }
         }
 
-        if (pick != null) open(pick, smartMix.isActive(), true);
+        if (pick != null) open(pick, smartMix.isActive(), true, pickedFromSmartMix);
     }
 
     /** Stops playback, clears the loaded media and hides the player. Also cancels a video still loading. */
@@ -1798,6 +1825,8 @@ public final class MainActivity extends Activity {
         content.addView(smartAutoplay);
         TextView mixIntent = text("Smart Mix intent · " + library.smartMixIntent().label(), 14, GOLD);
         mixIntent.setPadding(0, dp(12), 0, dp(8));
+        TextView intentAdvice = text(smartMixIntentAdvice(), 12, DIM);
+        intentAdvice.setPadding(0, 0, 0, dp(8));
         mixIntent.setOnClickListener(v -> {
             io.github.aysrot.core.SmartMixIntent[] choices =
                     io.github.aysrot.core.SmartMixIntent.values();
@@ -1809,6 +1838,7 @@ public final class MainActivity extends Activity {
                         library.smartMixIntent(selected);
                         smartMix.setIntent(selected);
                         mixIntent.setText("Smart Mix intent · " + selected.label());
+                        intentAdvice.setText(smartMixIntentAdvice());
                         smartDiscovery.reset();
                         smartMix.clearRecommendations();
                         saveSmartMixState();
@@ -1822,6 +1852,7 @@ public final class MainActivity extends Activity {
                     }).setNegativeButton("Cancel", null).show();
         });
         content.addView(mixIntent);
+        content.addView(intentAdvice);
         TextView quality = text(getString(R.string.default_quality, qualityLabel(library.maxHeight())), 14, GOLD);
         quality.setPadding(0, dp(12), 0, dp(8));
         quality.setOnClickListener(v -> {

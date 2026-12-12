@@ -15,6 +15,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import io.github.aysrot.core.SmartMixFeedback;
+import io.github.aysrot.core.SmartMixIntent;
+import io.github.aysrot.core.SmartMixIntentAdvisor;
 
 import io.github.aysrot.core.Track;
 
@@ -455,6 +457,48 @@ final class Library {
         io.github.aysrot.core.SmartMixIntent safe = intent == null
                 ? io.github.aysrot.core.SmartMixIntent.SIMILAR_TRACKS : intent;
         prefs.edit().putString("mix.intent", safe.name()).apply();
+    }
+
+    /** Stores only bounded aggregate outcomes for tracks selected by each explicit intent. */
+    void recordSmartMixIntentOutcome(SmartMixIntent intent, boolean positive) {
+        SmartMixIntent safe = intent == null ? SmartMixIntent.SIMILAR_TRACKS : intent;
+        String key = "mix.intent.outcomes";
+        JSONObject all;
+        try {
+            all = new JSONObject(prefs.getString(key, "{}"));
+        } catch (JSONException malformed) {
+            preserveMalformed(key, prefs.getString(key, "{}"));
+            all = new JSONObject();
+        }
+        JSONObject prior = all.optJSONObject(safe.name());
+        int good = prior == null ? 0 : Math.max(0, prior.optInt("positive", 0));
+        int bad = prior == null ? 0 : Math.max(0, prior.optInt("negative", 0));
+        if (positive) good = Math.min(1000, good + 1);
+        else bad = Math.min(1000, bad + 1);
+        try {
+            all.put(safe.name(), new JSONObject().put("positive", good)
+                    .put("negative", bad).put("updatedAt", System.currentTimeMillis()));
+            prefs.edit().putString(key, all.toString()).apply();
+        } catch (JSONException ignored) {
+            // Keep the previous aggregate snapshot on serialization failure.
+        }
+    }
+
+    Map<SmartMixIntent, SmartMixIntentAdvisor.Stats> smartMixIntentOutcomes() {
+        Map<SmartMixIntent, SmartMixIntentAdvisor.Stats> out =
+                new java.util.EnumMap<>(SmartMixIntent.class);
+        try {
+            JSONObject all = new JSONObject(prefs.getString("mix.intent.outcomes", "{}"));
+            for (SmartMixIntent intent : SmartMixIntent.values()) {
+                JSONObject value = all.optJSONObject(intent.name());
+                if (value != null) out.put(intent, new SmartMixIntentAdvisor.Stats(
+                        value.optInt("positive", 0), value.optInt("negative", 0),
+                        value.optLong("updatedAt", 0L)));
+            }
+        } catch (JSONException malformed) {
+            preserveMalformed("mix.intent.outcomes", prefs.getString("mix.intent.outcomes", "{}"));
+        }
+        return out;
     }
 
     List<String> recentMusicIds() {

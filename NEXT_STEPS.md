@@ -62,3 +62,11 @@ Do not merge this branch into `main` without explicit approval.
 - Confirm changing intent clears only automatic Mix recommendations, leaves the manual queue untouched, and does not alter normal video autoplay.
 - Keep intent explicit and locally persisted; do not infer mood, focus or genre, and do not use popularity/view counts as musical relevance.
 - Keep feedback local, bounded, confidence-damped and time-decayed; never upload raw listening history.
+
+
+## Next after Smart Mix adaptive intent intelligence V24
+
+- Verify local tests and GitHub Actions Android debug/release builds plus release lint.
+- On-device validate that only automatic Smart Mix picks train intent outcomes; manual queue picks and ordinary playback do not.
+- Confirm suggestions require multiple recent outcomes, decay over time, and never change the listener-selected intent without an explicit choice.
+- Confirm the only persisted intent-learning data is three bounded aggregate counters and timestamps; no raw track history or search queries.
