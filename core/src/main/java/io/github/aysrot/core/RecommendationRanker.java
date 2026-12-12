@@ -63,6 +63,8 @@ public final class RecommendationRanker {
             int discoveryOrder = order++;
             if (candidate == null || candidate.id == null || candidate.id.isEmpty()
                     || excluded.contains(candidate.id) || unique.containsKey(candidate.id)
+                    || SmartMixFeedback.isRejected(
+                            feedback == null ? null : feedback.get(candidate.id))
                     || !currentVariant.compatibleWith(RecordingVariant.of(candidate))) {
                 continue;
             }

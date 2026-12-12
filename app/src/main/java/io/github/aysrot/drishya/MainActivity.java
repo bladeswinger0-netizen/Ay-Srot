@@ -1602,7 +1602,8 @@ public final class MainActivity extends Activity {
             if (smartQueue.size() <= 5) addSmartTracks(related);
             int before = smartQueue.size();
             pick = io.github.aysrot.core.SmartMixBrain.takeNext(
-                    smartQueue, current == null ? null : current.track, played, queue);
+                    smartQueue, current == null ? null : current.track,
+                    played, queue, library.smartFeedback());
             if (pick != null || smartQueue.size() != before) saveSmartMixState();
         }
 

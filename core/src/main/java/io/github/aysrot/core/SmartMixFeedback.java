@@ -23,6 +23,15 @@ public final class SmartMixFeedback {
         }
     }
 
+    /**
+     * Repeated rejection suppresses a track until positive listening evidence
+     * meaningfully outweighs the skips. This is reversible, not a blacklist.
+     */
+    public static boolean isRejected(Stats stats) {
+        return stats != null && stats.skips >= 3
+                && stats.skips > stats.completions + stats.likes + 1;
+    }
+
     /** A single skip is weak evidence; repeated skips gradually lower relevance. */
     public static double adjustment(Stats stats) {
         if (stats == null) return 0.0;

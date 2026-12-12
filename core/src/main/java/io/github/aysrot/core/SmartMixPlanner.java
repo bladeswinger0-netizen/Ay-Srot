@@ -72,9 +72,19 @@ public final class SmartMixPlanner {
         return added;
     }
 
-    /** Removes stale/manual duplicates and chooses a different known channel when possible. */
+    /** Backwards-compatible queue handoff without listening feedback. */
     public static Track takeNext(List<Track> smartQueue, Track current,
                                  List<String> playedIds, List<Track> manualQueue) {
+        return takeNext(smartQueue, current, playedIds, manualQueue, null);
+    }
+
+    /**
+     * Removes stale, manually queued and repeatedly rejected entries before
+     * choosing the next diverse automatic track.
+     */
+    public static Track takeNext(List<Track> smartQueue, Track current,
+                                 List<String> playedIds, List<Track> manualQueue,
+                                 Map<String, SmartMixFeedback.Stats> feedback) {
         if (smartQueue == null || smartQueue.isEmpty()) return null;
         Set<String> played = new HashSet<>();
         if (playedIds != null) {
@@ -93,7 +103,9 @@ public final class SmartMixPlanner {
             Track candidate = smartQueue.get(i);
             if (candidate == null || !validId(candidate.id) || played.contains(candidate.id)
                     || (current != null && candidate.id.equals(current.id))
-                    || manual.contains(candidate.id)) {
+                    || manual.contains(candidate.id)
+                    || SmartMixFeedback.isRejected(
+                            feedback == null ? null : feedback.get(candidate.id))) {
                 smartQueue.remove(i);
                 continue;
             }

@@ -840,7 +840,7 @@ public final class CoreTest {
         feedback.put(feedbackA.id, new SmartMixFeedback.Stats(1, 0));
         check(SmartMixFeedback.adjustment(feedback.get(feedbackA.id)) == 0.0,
                 "a single skip does not penalize a recommendation");
-        feedback.put(feedbackA.id, new SmartMixFeedback.Stats(4, 0));
+        feedback.put(feedbackA.id, new SmartMixFeedback.Stats(2, 0));
         feedback.put(feedbackB.id, new SmartMixFeedback.Stats(0, 5));
         List<Track> learned = RecommendationRanker.rank(playing,
                 Arrays.asList(feedbackA, feedbackB), null, feedback);
@@ -937,7 +937,7 @@ public final class CoreTest {
 
         // SmartMixBrain is the single policy entry point used by playback paths.
         Map<String, SmartMixFeedback.Stats> brainFeedback = new HashMap<>();
-        brainFeedback.put(mixA1.id, new SmartMixFeedback.Stats(5, 0));
+        brainFeedback.put(mixA1.id, new SmartMixFeedback.Stats(2, 0));
         brainFeedback.put(mixB1.id, new SmartMixFeedback.Stats(0, 5));
         List<Track> brainRanked = SmartMixBrain.rank(playing,
                 Arrays.asList(mixA1, mixB1), Collections.<String>emptyList(), brainFeedback);
@@ -952,6 +952,50 @@ public final class CoreTest {
                         Collections.<String>emptyList(), null).id.equals(mixB1.id),
                 "Smart Mix brain centralizes automatic queue consumption");
 
+
+        // Rejection-aware Smart Mix: repeated skips suppress a track temporarily,
+        // while enough positive outcomes restore its eligibility.
+        SmartMixFeedback.Stats rejectedStats =
+                new SmartMixFeedback.Stats(3, 0, 0);
+        SmartMixFeedback.Stats restoredStats =
+                new SmartMixFeedback.Stats(3, 1, 1);
+        check(SmartMixFeedback.isRejected(rejectedStats),
+                "three net repeated skips temporarily reject a track");
+        check(!SmartMixFeedback.isRejected(new SmartMixFeedback.Stats(2, 0, 0)),
+                "one or two skips never hard-suppress a track");
+        check(!SmartMixFeedback.isRejected(restoredStats),
+                "positive listening outcomes can restore a rejected track");
+
+        Track rejectedTrack = new Track(
+                "rejectedTrack01", "Rejected song", "Artist R", 180);
+        Track acceptedTrack = new Track(
+                "acceptedTrack01", "Accepted song", "Artist A", 180);
+        Map<String, SmartMixFeedback.Stats> rejectionFeedback = new HashMap<>();
+        rejectionFeedback.put(rejectedTrack.id, rejectedStats);
+        List<Track> rejectionRanked = RecommendationRanker.rank(
+                null, Arrays.asList(rejectedTrack, acceptedTrack),
+                Collections.<String>emptyList(), rejectionFeedback);
+        check(rejectionRanked.size() == 1
+                        && rejectionRanked.get(0).id.equals(acceptedTrack.id),
+                "ranker suppresses repeatedly rejected recommendations");
+
+        List<Track> rejectionQueue = new ArrayList<>(
+                Arrays.asList(rejectedTrack, acceptedTrack));
+        Track rejectionNext = SmartMixBrain.takeNext(
+                rejectionQueue, null, Collections.<String>emptyList(),
+                null, rejectionFeedback);
+        check(rejectionNext != null && rejectionNext.id.equals(acceptedTrack.id),
+                "queue handoff prunes rejected tracks before playback");
+        check(rejectionQueue.isEmpty(),
+                "queue handoff removes rejected and selected entries");
+
+        List<Track> restoredQueue = new ArrayList<>(
+                Collections.singletonList(rejectedTrack));
+        Track restoredNext = SmartMixBrain.takeNext(
+                restoredQueue, null, Collections.<String>emptyList(),
+                null, Collections.singletonMap(rejectedTrack.id, restoredStats));
+        check(restoredNext != null && restoredNext.id.equals(rejectedTrack.id),
+                "restored positive feedback makes a track eligible again");
 
         // Completion callbacks may be delivered repeatedly; claim each item once.
         PlaybackCompletionGuard completionGuard = new PlaybackCompletionGuard();

@@ -34,4 +34,12 @@ public final class SmartMixBrain {
                                  List<String> playedIds, List<Track> manualQueue) {
         return SmartMixPlanner.takeNext(smartQueue, current, playedIds, manualQueue);
     }
+
+    /** Feedback-aware handoff used by the active playback session. */
+    public static Track takeNext(List<Track> smartQueue, Track current,
+                                 List<String> playedIds, List<Track> manualQueue,
+                                 Map<String, SmartMixFeedback.Stats> feedback) {
+        return SmartMixPlanner.takeNext(
+                smartQueue, current, playedIds, manualQueue, feedback);
+    }
 }
