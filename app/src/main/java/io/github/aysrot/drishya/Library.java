@@ -492,6 +492,15 @@ final class Library {
 
     /** Record explicit listening outcomes locally; retain at most 100 IDs. */
     void recordSmartFeedback(String id, boolean completed) {
+        updateSmartFeedback(id, completed, false);
+    }
+
+    /** A deliberate Save action is positive preference evidence for Smart Mix. */
+    void recordSmartLike(String id) {
+        updateSmartFeedback(id, false, true);
+    }
+
+    private void updateSmartFeedback(String id, boolean completed, boolean liked) {
         if (id == null || id.trim().isEmpty()) return;
         String key = id.trim();
         JSONObject all;
@@ -504,10 +513,13 @@ final class Library {
         JSONObject prior = all.optJSONObject(key);
         int skips = prior == null ? 0 : Math.max(0, prior.optInt("skips", 0));
         int completions = prior == null ? 0 : Math.max(0, prior.optInt("completions", 0));
+        int likes = prior == null ? 0 : Math.max(0, prior.optInt("likes", 0));
         if (completed) completions = Math.min(1000, completions + 1);
+        else if (liked) likes = Math.min(1000, likes + 1);
         else skips = Math.min(1000, skips + 1);
         try {
-            all.put(key, new JSONObject().put("skips", skips).put("completions", completions));
+            all.put(key, new JSONObject().put("skips", skips)
+                    .put("completions", completions).put("likes", likes));
             // Keep the updated ID and bound the remaining entries; JSON key iteration order is unspecified.
             JSONObject bounded = new JSONObject();
             bounded.put(key, all.get(key));
@@ -532,7 +544,8 @@ final class Library {
                 JSONObject value = all.optJSONObject(id);
                 if (value != null && !id.trim().isEmpty()) {
                     out.put(id, new SmartMixFeedback.Stats(
-                            value.optInt("skips", 0), value.optInt("completions", 0)));
+                            value.optInt("skips", 0), value.optInt("completions", 0),
+                            value.optInt("likes", 0)));
                 }
             }
         } catch (JSONException malformed) {

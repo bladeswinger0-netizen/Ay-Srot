@@ -849,6 +849,13 @@ public final class CoreTest {
         check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(100, 0)) == -3.0
                         && SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 100)) == 1.0,
                 "feedback influence is capped against runaway learning");
+        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 1)) == 0.30,
+                "an explicit saved-track preference raises recommendation relevance");
+        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 100)) == 1.5,
+                "explicit preference influence is capped against runaway learning");
+        check(SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0, 0))
+                        == SmartMixFeedback.adjustment(new SmartMixFeedback.Stats(0, 0)),
+                "legacy feedback records remain behaviorally compatible");
 
         // Recording-variant safety: reject only explicit contradictory version labels.
         Track liveCut = new Track("liveCut000001", "Midnight City Live", "M83", 240);

@@ -619,7 +619,12 @@ public final class MainActivity extends Activity {
             if (current != null) { library.toggleFollow(current.track); labels(); }
         });
         saveButton = addAction("Save", v -> {
-            if (current != null) { library.toggleSaved(current.track); labels(); }
+            if (current != null) {
+                boolean adding = !library.isSaved(current.track.id);
+                library.toggleSaved(current.track);
+                if (adding && musicSession) library.recordSmartLike(current.track.id);
+                labels();
+            }
         });
         addAction("Next", v -> next(true));
         addAction("Pop out", v -> {
