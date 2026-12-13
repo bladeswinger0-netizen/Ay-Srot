@@ -36,7 +36,6 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
-import androidx.core.content.ContextCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
@@ -415,8 +414,13 @@ public final class MainActivity extends Activity {
     private void registerRecoveryReceiver() {
         if (recoveryReceiverRegistered) return;
         IntentFilter filter = new IntentFilter(PlaybackService.ACTION_RECOVERY_STATUS);
-        ContextCompat.registerReceiver(
-                this, recoveryReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(
+                    recoveryReceiver, filter,
+                    android.content.Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(recoveryReceiver, filter);
+        }
         recoveryReceiverRegistered = true;
     }
 
