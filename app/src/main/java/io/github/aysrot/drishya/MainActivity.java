@@ -6,6 +6,8 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PictureInPictureParams;
 import android.content.ComponentName;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
@@ -34,10 +36,9 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
@@ -58,10 +59,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.net.ConnectException;
-import java.net.SocketException;
-import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
+import java.util.concurrent.atomic.AtomicLong;
 
 import io.github.aysrot.core.AudioSource;
 import io.github.aysrot.core.Caption;
@@ -118,11 +116,31 @@ public final class MainActivity extends Activity {
     private int listRequest, playRequest;
     private final io.github.aysrot.core.PlaybackQueueTransaction<Track>
             pendingQueueTransaction = new io.github.aysrot.core.PlaybackQueueTransaction<>();
-    private boolean retried, fullscreen, loop;
-    private int transientRetryCount;
-    private Runnable transientRetry;
-    private boolean transientRecoveryStatusPending;
-    private int transientRecoveryRequest = -1;
+    private boolean fullscreen, loop;
+    private static final AtomicLong MEDIA_ITEM_GENERATION = new AtomicLong(System.nanoTime());
+    private boolean recoveryReceiverRegistered;
+    private final BroadcastReceiver recoveryReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, Intent intent) {
+            if (intent == null || current == null) return;
+            String id = intent.getStringExtra(PlaybackService.EXTRA_RECOVERY_MEDIA_ID);
+            if (!TextUtils.equals(id, current.track.id)) return;
+            String state = intent.getStringExtra(PlaybackService.EXTRA_RECOVERY_STATE);
+            if ("retrying".equals(state)) {
+                status("Connection interrupted. Retrying once…");
+            } else if ("refreshing".equals(state)) {
+                status("Refreshing stream link…");
+            } else if ("recovered".equals(state)) {
+                CharSequence shown = status.getText();
+                if (TextUtils.equals(shown, "Connection interrupted. Retrying once…")
+                        || TextUtils.equals(shown, "Refreshing stream link…")) status("");
+            } else if ("failed".equals(state)) {
+                pendingQueueTransaction.cancel();
+                String message = intent.getStringExtra(PlaybackService.EXTRA_RECOVERY_MESSAGE);
+                status(message == null || message.isEmpty()
+                        ? "Playback recovery failed. Try another quality." : message);
+            }
+        }
+    };
     // Captions: index into current.captions, -1 = off. Sleep timer: pauses playback when it fires.
     private int captionIndex = -1;
     private long sleepEndsAt;
@@ -229,42 +247,6 @@ public final class MainActivity extends Activity {
         }
     };
 
-    private static boolean isTransientNetworkError(PlaybackException error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof SocketTimeoutException
-                    || cause instanceof UnknownHostException
-                    || cause instanceof ConnectException
-                    || cause instanceof SocketException) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private void clearTransientRecoveryStatus() {
-        transientRecoveryStatusPending = false;
-        transientRecoveryRequest = -1;
-    }
-
-    private void cancelTransientRetry(boolean resetAttempts) {
-        if (transientRetry != null) {
-            main.removeCallbacks(transientRetry);
-            transientRetry = null;
-        }
-        clearTransientRecoveryStatus();
-        if (resetAttempts) transientRetryCount = 0;
-    }
-
-    private static boolean isExpiredStreamResponse(PlaybackException error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
-                int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
-                return code == 403 || code == 410;
-            }
-        }
-        return false;
-    }
-
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_ENDED && current != null
@@ -291,128 +273,10 @@ public final class MainActivity extends Activity {
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             } else {
                 confirmPendingQueuePlayback();
-                if (transientRecoveryStatusPending
-                        && transientRecoveryRequest == playRequest
-                        && current != null
-                        && TextUtils.equals(status.getText(),
-                                "Connection interrupted. Retrying once…")) {
-                    clearTransientRecoveryStatus();
-                    status("");
-                }
             }
         }
 
-        // Online links expire; fetch fresh ones once and carry on from the same moment.
-        @Override public void onPlayerError(PlaybackException error) {
-            if (current == null || player == null) return;
 
-            // One bounded retry for clearly transient network failures.
-            // Keep manual queue transactions pending until recovery completes.
-            if (isTransientNetworkError(error)) {
-                if (transientRetryCount >= 1) {
-                    cancelTransientRetry(false);
-                    pendingQueueTransaction.cancel();
-                    status("Network recovery failed. Try another quality.");
-                    return;
-                }
-
-                transientRetryCount++;
-                final String id = current.track.id;
-                final long at = player.getCurrentPosition();
-                final int mine = playRequest;
-
-                cancelTransientRetry(false);
-                transientRecoveryStatusPending = true;
-                transientRecoveryRequest = mine;
-
-                transientRetry = () -> {
-                    transientRetry = null;
-                    if (mine != playRequest || current == null || player == null
-                            || !id.equals(current.track.id)) return;
-
-                    if (play(at)) {
-                        confirmPendingQueuePlayback();
-                    } else {
-                        clearTransientRecoveryStatus();
-                        pendingQueueTransaction.cancel();
-                        status("Network recovery failed. Try another quality.");
-                    }
-                };
-                main.postDelayed(transientRetry, 1_200L);
-                status("Connection interrupted. Retrying once…");
-                return;
-            }
-
-            // A different error supersedes any scheduled transient retry.
-            cancelTransientRetry(false);
-
-            // Only expired/forbidden stream URLs justify fetching a fresh stream.
-            if (!isExpiredStreamResponse(error)) {
-                pendingQueueTransaction.cancel();
-                status("Playback failed. Try another quality.");
-                return;
-            }
-
-            if (retried) {
-                pendingQueueTransaction.cancel();
-                status("Stream link remains unavailable. Try another quality.");
-                return;
-            }
-
-            retried = true;
-            String id = current.track.id;
-            long at = player.getCurrentPosition();
-            int mine = playRequest;
-
-            try {
-                playbackWork.execute(() -> {
-                    try (SrotEngine.Lease lease = app().acquireEngine()) {
-                        SrotEngine engine = lease.engine();
-
-                        try {
-                            engine.invalidate(id);
-                            Resolved fresh = engine.resolve(id);
-
-                            main.post(() -> {
-                                if (mine != playRequest || current == null || player == null
-                                        || !id.equals(current.track.id)) return;
-                                current = fresh;
-                                if (play(at)) {
-                                    confirmPendingQueuePlayback();
-                                } else {
-                                    pendingQueueTransaction.cancel();
-                                }
-                            });
-                        } catch (ResolveException e) {
-                            main.post(() -> {
-                                if (mine == playRequest && current != null
-                                        && id.equals(current.track.id)) {
-                                    clearTransientRecoveryStatus();
-                                    pendingQueueTransaction.cancel();
-                                    status(message(e));
-                                }
-                            });
-                        } catch (RuntimeException e) {
-                            main.post(() -> {
-                                if (mine == playRequest && current != null
-                                        && id.equals(current.track.id)) {
-                                    clearTransientRecoveryStatus();
-                                    pendingQueueTransaction.cancel();
-                                    status("Could not refresh the stream. Try another quality.");
-                                }
-                            });
-                        }
-                    }
-                });
-            } catch (RejectedExecutionException e) {
-                if (mine == playRequest && current != null
-                        && id.equals(current.track.id)) {
-                    clearTransientRecoveryStatus();
-                    pendingQueueTransaction.cancel();
-                    status("Playback recovery is busy. Try another quality.");
-                }
-            }
-        }
     };
 
     private static ExecutorService boundedExecutor(int threads, int queued, String name) {
@@ -460,6 +324,7 @@ public final class MainActivity extends Activity {
             library.queueTracks(queue);
         }
         buildScreen();
+        registerRecoveryReceiver();
         explore();
         controllerFuture = new MediaController.Builder(this,
                 new SessionToken(this, new ComponentName(this, PlaybackService.class))).buildAsync();
@@ -479,6 +344,12 @@ public final class MainActivity extends Activity {
                 restoreSessionTrack();
             } else if (current != null) {
                 play(library.position(current.track.id));
+            } else {
+                // The user opened/closed playback before the controller connected.
+                // Do not let a previous service session continue underneath the new request.
+                player.pause();
+                player.stop();
+                player.clearMediaItems();
             }
         }, main::post);
     }
@@ -541,6 +412,14 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void registerRecoveryReceiver() {
+        if (recoveryReceiverRegistered) return;
+        IntentFilter filter = new IntentFilter(PlaybackService.ACTION_RECOVERY_STATUS);
+        ContextCompat.registerReceiver(
+                this, recoveryReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        recoveryReceiverRegistered = true;
+    }
+
     @Override
     protected void onStop() {
         remember();
@@ -562,9 +441,12 @@ public final class MainActivity extends Activity {
             player.removeListener(listener);
         }
         // Activity destruction must not stop the shared background playback session.
+        if (recoveryReceiverRegistered) {
+            unregisterReceiver(recoveryReceiver);
+            recoveryReceiverRegistered = false;
+        }
         MediaController.releaseFuture(controllerFuture);
         // Clear queued UI callbacks; request tokens reject results posted later by workers.
-        cancelTransientRetry(true);
         main.removeCallbacksAndMessages(null);
         playbackWork.shutdownNow();
         browseWork.shutdownNow();
@@ -1401,7 +1283,6 @@ public final class MainActivity extends Activity {
             saveSmartMixState();
         }
         remember();
-        cancelTransientRetry(true);
         int mine = ++playRequest;
         pendingQueueTransaction.cancel();
         int browsing = ++listRequest;
@@ -1409,9 +1290,8 @@ public final class MainActivity extends Activity {
                 ? new ArrayList<>(smartMix.playedIds()) : Collections.emptyList();
         final io.github.aysrot.core.SmartMixIntent discoveryIntent = smartMix.intent();
         current = null;
-        retried = false;
         captionIndex = -1;
-        if (player != null) player.stop();
+        if (player != null) { player.pause(); player.stop(); player.clearMediaItems(); }
         watch.setVisibility(View.VISIBLE);
         nowTitle.setText(t.title);
         showMeta(t, null);
@@ -1555,6 +1435,7 @@ public final class MainActivity extends Activity {
 
             Uri uri = Uri.parse(video != null ? video.url : audio.url);
             Bundle extras = new Bundle();
+            extras.putLong(StreamFactory.RECOVERY_GENERATION, MEDIA_ITEM_GENERATION.incrementAndGet());
 
             if (video != null && !video.hasAudio) {
                 extras.putString(StreamFactory.AUDIO, audio.url);
@@ -1866,14 +1747,12 @@ public final class MainActivity extends Activity {
         smartMix.queue().clear();
         smartMix.relatedTracks().clear();
         library.clearSmartMix();
-        cancelTransientRetry(true);
         ++playRequest;
         pendingQueueTransaction.cancel();
         preparedTracks.clear();
         preparingTracks.clear();
         current = null;
-        retried = false;
-        if (player != null) { player.stop(); player.clearMediaItems(); }
+        if (player != null) { player.pause(); player.stop(); player.clearMediaItems(); }
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         nowTitle.setText("");
         nowChannel.setText("");
@@ -1933,10 +1812,8 @@ public final class MainActivity extends Activity {
         if (!current.sources.isEmpty()) { names.add("Audio only"); heights.add(0); }
         new AlertDialog.Builder(this).setTitle("Quality")
                 .setItems(names.toArray(new String[0]), (d, i) -> {
-                    cancelTransientRetry(true);
-                    library.maxHeight(heights.get(i));
-                    retried = false;
-                    play(player.getCurrentPosition());
+                                library.maxHeight(heights.get(i));
+                                play(player.getCurrentPosition());
                 }).show();
     }
 
@@ -1954,10 +1831,8 @@ public final class MainActivity extends Activity {
         names.add("Off");
         for (Caption c : current.captions) names.add(c.name + (c.auto ? " (auto-generated)" : ""));
         new AlertDialog.Builder(this).setTitle("Captions").setItems(names.toArray(new String[0]), (d, which) -> {
-            cancelTransientRetry(true);
-            captionIndex = which - 1;
-            retried = false;
-            play(player.getCurrentPosition());  // the caption is part of the media item, so reload at the same moment
+                captionIndex = which - 1;
+                play(player.getCurrentPosition());  // the caption is part of the media item, so reload at the same moment
         }).show();
     }
 

@@ -27,6 +27,7 @@ final class StreamFactory implements MediaSource.Factory {
     private DrmSessionManagerProvider drmSessionManagerProvider;
     private LoadErrorHandlingPolicy loadErrorHandlingPolicy;
 
+    static final String RECOVERY_GENERATION = "recoveryGeneration";
     static final String AUDIO = "audio";
     static final String HEADERS = "headers";
     static final String AUDIO_HEADERS = "audioHeaders";
