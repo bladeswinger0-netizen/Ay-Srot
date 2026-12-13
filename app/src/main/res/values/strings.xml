@@ -4,4 +4,5 @@
     <string name="autoplay_next_video">Autoplay next video</string>
     <string name="smart_music_autoplay">Smart Music Autoplay</string>
     <string name="default_quality">Default quality · %1$s</string>
+    <string name="smart_mix_intent">Smart Mix intent · %1$s</string>
 </resources>

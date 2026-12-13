@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
+import androidx.media3.common.util.UnstableApi;
 
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -41,6 +42,7 @@ import io.github.aysrot.core.SrotEngine;
 import io.github.aysrot.core.VideoSource;
 
 /** Holds playback beyond the Activity lifecycle and periodically saves its position. */
+@UnstableApi
 public final class PlaybackService extends MediaSessionService {
     static final String ACTION_RECOVERY_STATUS = "io.github.aysrot.drishya.PLAYBACK_RECOVERY_STATUS";
     static final String EXTRA_RECOVERY_MEDIA_ID = "mediaId";

@@ -36,6 +36,7 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
@@ -414,13 +415,9 @@ public final class MainActivity extends Activity {
     private void registerRecoveryReceiver() {
         if (recoveryReceiverRegistered) return;
         IntentFilter filter = new IntentFilter(PlaybackService.ACTION_RECOVERY_STATUS);
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(
-                    recoveryReceiver, filter,
-                    android.content.Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(recoveryReceiver, filter);
-        }
+        ContextCompat.registerReceiver(
+                this, recoveryReceiver, filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED);
         recoveryReceiverRegistered = true;
     }
 
@@ -1918,7 +1915,7 @@ public final class MainActivity extends Activity {
         smartAutoplay.setFocusable(true);
         smartAutoplay.setChecked(library.smartAutoplay());
         content.addView(smartAutoplay);
-        TextView mixIntent = text("Smart Mix intent · " + library.smartMixIntent().label(), 14, GOLD);
+        TextView mixIntent = text(getString(R.string.smart_mix_intent, library.smartMixIntent().label()), 14, GOLD);
         mixIntent.setPadding(0, dp(12), 0, dp(8));
         TextView intentAdvice = text(smartMixIntentAdvice(), 12, DIM);
         intentAdvice.setPadding(0, 0, 0, dp(8));
@@ -1932,7 +1929,7 @@ public final class MainActivity extends Activity {
                         io.github.aysrot.core.SmartMixIntent selected = choices[which];
                         library.smartMixIntent(selected);
                         smartMix.setIntent(selected);
-                        mixIntent.setText("Smart Mix intent · " + selected.label());
+                        mixIntent.setText(getString(R.string.smart_mix_intent, selected.label()));
                         intentAdvice.setText(smartMixIntentAdvice());
                         smartLifecycle.invalidate();
                         smartDiscovery.reset();
