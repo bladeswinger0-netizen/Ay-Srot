@@ -35,6 +35,7 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 
+import io.github.aysrot.core.PlaybackRecoveryPolicy;
 import io.github.aysrot.core.AudioSource;
 import io.github.aysrot.core.Caption;
 import io.github.aysrot.core.Resolved;
@@ -60,11 +61,8 @@ public final class PlaybackService extends MediaSessionService {
                 thread.setDaemon(true);
                 return thread;
             }, new ThreadPoolExecutor.AbortPolicy());
-    private long recoveryGeneration;
-    private long activeItemToken = NO_GENERATION;
-    private String activeRecoveryMediaId;
-    private int transientRecoveryAttempts;
-    private int expiredRecoveryAttempts;
+    private final PlaybackRecoveryPolicy recoveryPolicy =
+            new PlaybackRecoveryPolicy();
     private Runnable delayedRecovery;
     private String pendingRecoveryMediaId;
     private long pendingRecoveryGeneration = -1L;
@@ -194,13 +192,8 @@ public final class PlaybackService extends MediaSessionService {
     private void adoptRecoveryGeneration(MediaItem item) {
         long token = itemToken(item);
         String mediaId = item == null ? null : item.mediaId;
-        if (token == activeItemToken && java.util.Objects.equals(mediaId, activeRecoveryMediaId)) return;
+        if (!recoveryPolicy.adopt(mediaId, token)) return;
 
-        activeItemToken = token;
-        activeRecoveryMediaId = mediaId;
-        recoveryGeneration++;
-        transientRecoveryAttempts = 0;
-        expiredRecoveryAttempts = 0;
         pendingRecoveryMediaId = null;
         pendingRecoveryGeneration = -1L;
         pendingRecoveryToken = NO_GENERATION;
@@ -219,7 +212,7 @@ public final class PlaybackService extends MediaSessionService {
                 || session.getPlayer() != player || !player.getPlayWhenReady()) return;
         MediaItem item = player.getCurrentMediaItem();
         if (item == null || !pendingRecoveryMediaId.equals(item.mediaId)
-                || pendingRecoveryGeneration != recoveryGeneration
+                || pendingRecoveryGeneration != recoveryPolicy.generation()
                 || pendingRecoveryToken != itemToken(item)) return;
         sendRecoveryStatus(pendingRecoveryMediaId, "recovered", null);
         pendingRecoveryMediaId = null;
@@ -270,27 +263,26 @@ public final class PlaybackService extends MediaSessionService {
         adoptRecoveryGeneration(item);
 
         final String mediaId = item.mediaId;
-        final long generation = recoveryGeneration;
+        final long generation = recoveryPolicy.generation();
         final long token = itemToken(item);
         final long position = Math.max(0L, player.getCurrentPosition());
 
-        if (!player.getPlayWhenReady()) {
+        if (!recoveryPolicy.mayRecover(player.getPlayWhenReady())) {
             failRecovery(mediaId, "Playback stopped. Press play to try again.");
             return;
         }
 
         if (isTransientNetworkError(error)) {
-            if (transientRecoveryAttempts >= 1) {
+            if (!recoveryPolicy.claimTransientRetry()) {
                 failRecovery(mediaId, "Network recovery failed. Try another quality.");
                 return;
             }
-            transientRecoveryAttempts++;
             sendRecoveryStatus(mediaId, "retrying", null);
             if (delayedRecovery != null) handler.removeCallbacks(delayedRecovery);
             delayedRecovery = () -> {
                 delayedRecovery = null;
                 if (!isRecoveryCurrent(player, mediaId, generation, token)) return;
-                if (!player.getPlayWhenReady()) {
+                if (!recoveryPolicy.mayRecover(player.getPlayWhenReady())) {
                     failRecovery(mediaId, "Playback was paused. Press play to resume.");
                     return;
                 }
@@ -311,11 +303,10 @@ public final class PlaybackService extends MediaSessionService {
             failRecovery(mediaId, "Playback failed. Try another quality.");
             return;
         }
-        if (expiredRecoveryAttempts >= 1) {
+        if (!recoveryPolicy.claimExpiredRefresh()) {
             failRecovery(mediaId, "Stream link remains unavailable. Try another quality.");
             return;
         }
-        expiredRecoveryAttempts++;
         sendRecoveryStatus(mediaId, "refreshing", null);
 
         try {
@@ -336,7 +327,7 @@ public final class PlaybackService extends MediaSessionService {
                 final Resolved resolved = fresh;
                 handler.post(() -> {
                     if (!isRecoveryCurrent(player, mediaId, generation, token)) return;
-                    if (!player.getPlayWhenReady()) {
+                    if (!recoveryPolicy.mayRecover(player.getPlayWhenReady())) {
                         failRecovery(mediaId, "Playback was paused. Press play to resume.");
                         return;
                     }
@@ -361,7 +352,8 @@ public final class PlaybackService extends MediaSessionService {
     }
 
     private boolean isRecoveryCurrent(ExoPlayer player, String mediaId, long generation, long token) {
-        if (session == null || session.getPlayer() != player || recoveryGeneration != generation) return false;
+        if (session == null || session.getPlayer() != player) return false;
+        if (!recoveryPolicy.isCurrent(mediaId, generation, token)) return false;
         MediaItem now = player.getCurrentMediaItem();
         return now != null && mediaId.equals(now.mediaId) && itemToken(now) == token;
     }
@@ -508,7 +500,7 @@ public final class PlaybackService extends MediaSessionService {
         }
         if (delayedRecovery != null) handler.removeCallbacks(delayedRecovery);
         delayedRecovery = null;
-        recoveryGeneration++;
+        recoveryPolicy.invalidate();
         pendingRecoveryMediaId = null;
         pendingRecoveryGeneration = -1L;
         pendingRecoveryToken = NO_GENERATION;

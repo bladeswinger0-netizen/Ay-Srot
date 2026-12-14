@@ -1271,6 +1271,49 @@ public final class CoreTest {
                 "completion guard resets on a new media transition");
         check(!completionGuard.claim(null) && !completionGuard.claim(" "),
                 "completion guard rejects empty media identities");
+        // Playback recovery policy: identity-bound, bounded retry budgets.
+        PlaybackRecoveryPolicy recoveryPolicy = new PlaybackRecoveryPolicy();
+        check(recoveryPolicy.adopt("recovery-track-01", 101L),
+                "recovery policy adopts its first playback identity");
+        long recoveryGeneration = recoveryPolicy.generation();
+        check(recoveryPolicy.isCurrent("recovery-track-01", recoveryGeneration, 101L),
+                "recovery policy accepts the active media, generation and token");
+        check(!recoveryPolicy.isCurrent("recovery-track-02", recoveryGeneration, 101L)
+                        && !recoveryPolicy.isCurrent("recovery-track-01",
+                        recoveryGeneration + 1L, 101L)
+                        && !recoveryPolicy.isCurrent("recovery-track-01",
+                        recoveryGeneration, 102L),
+                "recovery policy rejects stale media, generation and token identities");
+        check(recoveryPolicy.mayRecover(true)
+                        && !recoveryPolicy.mayRecover(false),
+                "recovery policy blocks retries while playback is paused");
+        check(recoveryPolicy.claimTransientRetry()
+                        && !recoveryPolicy.claimTransientRetry(),
+                "recovery policy allows only one transient retry per identity");
+        check(recoveryPolicy.claimExpiredRefresh()
+                        && !recoveryPolicy.claimExpiredRefresh(),
+                "recovery policy allows only one expired-stream refresh per identity");
+        check(!recoveryPolicy.adopt("recovery-track-01", 101L)
+                        && recoveryPolicy.generation() == recoveryGeneration,
+                "re-adopting the same recovery identity preserves its generation");
+        check(!recoveryPolicy.claimTransientRetry()
+                        && !recoveryPolicy.claimExpiredRefresh(),
+                "re-adopting the same identity preserves exhausted retry budgets");
+        check(recoveryPolicy.adopt("recovery-track-01", 102L),
+                "a new playback token creates a new recovery identity");
+        long nextRecoveryGeneration = recoveryPolicy.generation();
+        check(nextRecoveryGeneration != recoveryGeneration
+                        && recoveryPolicy.isCurrent("recovery-track-01",
+                        nextRecoveryGeneration, 102L),
+                "new recovery identity advances generation and becomes current");
+        check(recoveryPolicy.claimTransientRetry()
+                        && recoveryPolicy.claimExpiredRefresh(),
+                "new recovery identity receives fresh bounded retry budgets");
+        recoveryPolicy.invalidate();
+        check(!recoveryPolicy.isCurrent("recovery-track-01",
+                        nextRecoveryGeneration, 102L),
+                "recovery invalidation rejects outstanding asynchronous work");
+
         // Queue consumption is committed by identity after successful playback.
         List<String> transactionalQueue = new ArrayList<>();
         String queuedFirst = new String("duplicate-track");
