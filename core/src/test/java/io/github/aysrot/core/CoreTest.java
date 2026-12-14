@@ -14,6 +14,30 @@ public final class CoreTest {
         if (!ok) throw new AssertionError(what);
     }
 
+    static void playbackPositionPolicyTests() {
+        check(PlaybackPositionPolicy.decide(30_000, 0)
+                        == PlaybackPositionPolicy.Action.IGNORE,
+                "unknown duration preserves existing resume position");
+        check(PlaybackPositionPolicy.decide(30_000, -1)
+                        == PlaybackPositionPolicy.Action.IGNORE,
+                "negative duration is ignored");
+        check(PlaybackPositionPolicy.decide(5_000, 60_000)
+                        == PlaybackPositionPolicy.Action.CLEAR,
+                "five-second boundary clears resume position");
+        check(PlaybackPositionPolicy.decide(5_001, 60_000)
+                        == PlaybackPositionPolicy.Action.SAVE,
+                "valid playback position is saved");
+        check(PlaybackPositionPolicy.decide(49_999, 60_000)
+                        == PlaybackPositionPolicy.Action.SAVE,
+                "position more than ten seconds before end is saved");
+        check(PlaybackPositionPolicy.decide(50_000, 60_000)
+                        == PlaybackPositionPolicy.Action.CLEAR,
+                "ten-second end boundary clears resume position");
+        check(PlaybackPositionPolicy.decide(60_000, 60_000)
+                        == PlaybackPositionPolicy.Action.CLEAR,
+                "completed playback clears resume position");
+    }
+
     static final class Fake implements Backend {
         final String name; final AtomicInteger calls = new AtomicInteger();
         volatile long delayMs; volatile Kind fail; volatile String url = "https://x.test/a";
@@ -39,6 +63,7 @@ public final class CoreTest {
     }
 
     public static void main(String[] args) throws Exception {
+        playbackPositionPolicyTests();
         // Retiring an engine must not interrupt an operation protected by a lease.
         java.util.concurrent.CountDownLatch backendStarted =
                 new java.util.concurrent.CountDownLatch(1);

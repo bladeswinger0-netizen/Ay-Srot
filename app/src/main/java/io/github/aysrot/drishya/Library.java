@@ -419,6 +419,9 @@ final class Library {
 
         void position(String id, long positionMs, long durationMs) {
         if (id == null || id.isEmpty()) return;
+        io.github.aysrot.core.PlaybackPositionPolicy.Action action =
+                io.github.aysrot.core.PlaybackPositionPolicy.decide(positionMs, durationMs);
+        if (action == io.github.aysrot.core.PlaybackPositionPolicy.Action.IGNORE) return;
         try {
             String raw = prefs.getString("positions", "{}");
             JSONObject all;
@@ -429,7 +432,7 @@ final class Library {
                 all = new JSONObject();
             }
             all.remove(id);
-            if (positionMs > 5_000 && positionMs < durationMs - 10_000) {
+            if (action == io.github.aysrot.core.PlaybackPositionPolicy.Action.SAVE) {
                 all.put(id, positionMs);
             }
             while (all.length() > LIMIT) {
