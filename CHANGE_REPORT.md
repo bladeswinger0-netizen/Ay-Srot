@@ -1,4 +1,4 @@
-# Change report - AY+ Srot player repair
+> Historical summary from an earlier player-repair milestone. Some lifecycle behaviour has since changed; use `AUDIT_REPORT.md`, `DEVELOPMENT_STATUS.md` and `KNOWN_ISSUES.md` for the current source state.\n\n# Change report - AY+ Srot player repair
 
 ## Root causes found
 | Symptom | Cause |

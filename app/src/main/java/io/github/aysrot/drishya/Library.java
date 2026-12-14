@@ -147,6 +147,9 @@ final class Library {
                 name = a.optString(i, "").trim();
             }
 
+            // An identified channel can still be followed when its display name was
+            // unavailable in the source response. Keep it visible using its stable ID.
+            if (name.isEmpty() && !id.isEmpty()) name = id;
             if (name.isEmpty()) continue;
 
             String identity = id.isEmpty() ? "legacy:" + name : "id:" + id;

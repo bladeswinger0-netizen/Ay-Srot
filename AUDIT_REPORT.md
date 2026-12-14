@@ -1,77 +1,69 @@
-# AY+ Srot source audit — first pass
+# AY+ Srot complete source audit
 
-## Input snapshot
+## Audited snapshot
 
-- Supplied archive: `ay-srot-player-repair (2).zip`
-- Archive integrity: ZIP test passed
-- Archive entries: 142 (95 files)
-- Source modules present: `app/`, `core/`, `dhara/`, `setu/`
-- The archive does not contain `.git` metadata. Its `DEVELOPMENT_STATUS.md` identifies `f5271af` as the latest previously CI-verified commit; this cannot be independently verified from the archive alone.
+- Source archive: `AY-Srot-complete-audit.tar.gz`
+- Archive SHA-256: `8c8fe2aa9cca0094e9660cde3eb8b917c1b45c26b2b735ee2f9f7813f4e4fcab`
+- Source commit reported by the repository owner: `9fe61c4` — `Preserve playback positions when duration is unknown`\n- Consolidated patch SHA-256: `3392e6fb59df7991d6bdcb19e3778c260378b36499f611448aac2969a560f415`
+- Branch: `player-repair`
+- The archive contains the committed source tree, not `.git` metadata or untracked local backups.
 
-## Baseline verification
+## Architecture reviewed
 
-`bash test.sh` passed in an isolated extraction:
-
-- Licensing audit: 64 first-party source files checked
-- Python bridge: 20 tests passed
-- Java core / local Setu bridge: 244 checks passed
-
-Android Gradle build and physical-device testing were not run in this environment. No Android SDK or Gradle executable was configured.
-
-## Architecture observations
-
-- `app/`: native Android application, `MainActivity`, `PlaybackService`, local `Library`, stream construction and token storage.
-- `core/`: dependency-light Java backend routing, request hedging, circuit breaker, cache, identity validation, metadata and ranking.
+- `app/`: Android UI, Media3 playback service, local library, stream source construction, encrypted optional Setu token.
+- `core/`: dependency-free backend routing, request/cache policies, identity validation, Smart Mix ranking/session policies, queue and playback guards.
 - `dhara/`: in-process NewPipeExtractor adapter.
-- `setu/`: optional authenticated Python / yt-dlp service and web application.
-- Media3 1.11.1 is the Android playback foundation; NewPipeExtractor v0.27.1 is pinned in the Dhara module.
-- The UI and playback orchestration are still concentrated in a nearly 2,000-line `MainActivity.java`.
+- `setu/`: optional authenticated loopback Python service and web app.
+- Build targets Android API 36, min API 26, Java 17; CI uses JDK 21 and Gradle 9.6.0.
 
-## Confirmed Smart Mix limitations in the supplied source
+## Consolidated fixes prepared
 
-- The active `musicSession` flag was an Activity field only and was not restored when the Activity reconnected to an existing MediaSession.
-- The browsable `related` candidates and upcoming `smartQueue` were held only in Activity memory.
-- Recent music IDs and the explicit manual queue were persisted separately.
-- The existing ranker uses title/artist token overlap and a small same-channel penalty; it does not yet infer recording identity, genre, tempo, mood or audio similarity.
-- Smart Mix discovery is search-query based; the source does not show a dedicated Mix-session domain model or a persisted Mix cursor.
+1. **Setu wire compatibility**
+   - The parser claimed support for legacy 5-field and 7-field track records, but the validator rejected them and the decoder indexed fields that were not present.
+   - Validation and decoding now agree on 5-, 7- and 8-field records; omitted metadata remains unknown rather than invented.
+   - Added regression coverage for both legacy shapes.
 
-## First upgrade applied
+2. **Smart Music Autoplay persistence**
+   - Disabling Smart Music Autoplay cleared the in-memory automatic queue but left the persisted queue intact.
+   - The cleared queue is now saved while preserving the active music-session flag and related candidates.
 
-- Persist the music-session flag.
-- Persist related Mix candidates and upcoming Smart Mix queue separately from the manual queue.
-- Restore them when the Activity reconnects to an existing playback session.
-- Clear Smart Mix state on explicit player close and when starting non-music playback.
-- Keep existing local storage limits and default-on Smart Music Autoplay preference.
+3. **Audio-only selection**
+   - Audio-only selection could silently fall back to a video stream when no separate audio source existed.
+   - Playback now reports that audio-only is unavailable; expired-stream refresh follows the same rule.
 
-## Second upgrade applied: deterministic Smart Mix queue policy
+4. **Smart Mix discovery and handoff**
+   - Initial recommendation searches no longer occupy playback-resolution workers.
+   - Discovery has its own bounded executor and cancellable tasks; stale generations are rejected.
+   - Recommendation state is retained for playback even when the user browses to another screen, while the visible list remains protected by its own request token.
+   - If a track ends before discovery finishes, the newly available candidate can resume automatic handoff without recording the same listening outcome twice.
+   - Restoring an already-playing music session explicitly restarts refill; an already-ended session can also discover and hand off.
+   - A real media-item transition resets the completion guard; clearing the player to `null` does not.
 
-- Added `core/SmartMixPlanner` as a pure Java policy component.
-- Candidate insertion now ranks and filters candidates against current playback, played IDs, the manual queue and existing Smart Mix entries.
-- The automatic queue is bounded to 20 tracks and limits known channels to two entries each.
-- Next-item selection prunes stale, played, current and manually queued entries, preferring the first eligible candidate from a different known channel while preserving stable order.
-- Android `MainActivity` now delegates automatic queue filling and next-item selection to this core component.
-- Manual queue selection persists any corresponding Smart Mix duplicate removal.
-- Added tests covering manual priority, channel diversity, stale-entry pruning, duplicate handling and queue bounds.
+5. **Library visibility**
+   - Followed channels with a valid channel ID but no display name remain visible using the stable channel ID as their label.
 
-## Third upgrade applied: exactly-once completion guard
+## Local validation of this patch workspace
 
-- Added `core/PlaybackCompletionGuard`, a synchronized, dependency-free guard that claims one completion transition per non-empty media ID.
-- Media3 `STATE_ENDED` handling now advances only when the guard claims the current track ID.
-- The guard resets on Media3 media-item transitions so a subsequent playback item can advance normally.
-- Added deterministic tests for repeated callbacks, different IDs, reset behaviour and invalid IDs.
+- `git diff --check`: passed.
+- Core Java compilation: `javac --release 11 -Xlint:all`: passed.
+- Full `bash test.sh`: **PASS 398 checks with the live Setu bridge**.
+- The run includes **20 Python Setu tests** and a licensing audit of **87 first-party source files**.
+- Standalone dependency-free core run: **381 checks passed**.
+- `git diff --check`: passed; the patch also applied cleanly to a fresh extraction of the supplied archive.
+- Android Gradle build, release lint and physical-device checks have not yet been run against this patch. GitHub Actions must validate the Android changes after the patch is applied.
 
-## Next audit targets
+## Remaining limitations—not silently treated as fixed
 
-1. Extract the remaining Mix session lifecycle and discovery state into pure, independently tested components.
-2. Add an exactly-once playback-completion transition guard and tests.
-3. Add recording identity / alternate-version classification without collapsing legitimate remixes, covers or live versions.
-4. Review playback service lifecycle, media-session commands and stream synchronization on device.
-5. Audit network and extractor failure paths, privacy and diagnostics.
-6. Evaluate crossfade, gapless transitions, loudness normalization, lyrics and Android integrations against actual source compatibility and licence terms.
+- Queue and Smart Mix orchestration still live in `MainActivity`. `PlaybackService` keeps the current stream playing when the Activity task is removed, but automatic queue handoff/refill is not guaranteed after the Activity itself is destroyed. A service-owned queue is a separate architectural change.
+- Dhara currently accepts progressive HTTP streams; DASH/OTF and live-stream handling are not implemented in the current stream pipeline.
+- The full-screen icon can lag after exiting fullscreen with Back.
+- The Setu web player does not currently provide captions.
+- Physical-device behaviour remains unverified. A green build cannot replace device smoke testing.
 
-## Guardrails
+## Product invariants preserved
 
-- This project remains streaming-first; no Cobalt and no download feature is introduced.
-- Smart Music Autoplay remains separate from ordinary video autoplay and enabled by default.
-- Morphe is an engineering reference, not a code or UI template. Any third-party code reuse requires explicit licence and attribution review.
-- Do not merge this work into `main` without the user's explicit approval.
+- Smart Music Autoplay remains enabled by default and separate from ordinary video autoplay.
+- Manual queue entries retain priority over automatic Mix candidates.
+- Playback-position records with unknown duration are preserved.
+- No downloads, Cobalt integration, raw listening-history upload, or popularity-based Smart Mix relevance were introduced.
+- Release signing remains outside this pass; CI release APKs are unsigned.

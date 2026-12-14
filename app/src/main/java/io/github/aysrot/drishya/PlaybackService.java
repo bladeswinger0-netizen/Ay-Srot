@@ -363,7 +363,8 @@ public final class PlaybackService extends MediaSessionService {
         int wanted = library.maxHeight();
         VideoSource video = wanted == 0 ? null : fresh.video(wanted);
         AudioSource audio = fresh.best(256);
-        if (video == null && audio == null) video = fresh.video(720);
+        if (wanted == 0 && audio == null) return null;
+        if (wanted != 0 && video == null && audio == null) video = fresh.video(720);
         if (video == null && audio == null) return null;
 
         Uri uri = Uri.parse(video != null ? video.url : audio.url);

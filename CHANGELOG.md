@@ -1,5 +1,14 @@
 # Changelog
 
+## Consolidated playback and discovery reliability pass
+- Reconciled Setu's legacy 5-field and 7-field track formats with validation and decoding, with regression tests.
+- Separated recommendation discovery from playback and browsing executors; cancelled stale discovery tasks and retained valid playback recommendations when the visible browse screen changes.
+- Added automatic handoff retry when recommendations arrive after a track has ended, with idempotent listening-outcome recording and restored-session refill.
+- Persisted the cleared Smart Mix queue when Smart Music Autoplay is disabled; kept manual queue priority and the independent video-autoplay preference.
+- Made Audio only fail clearly when no separate audio source exists, including during expired-stream refresh.
+- Kept identified channels visible when a source omits their display name.
+- See `AUDIT_REPORT.md` for verification boundaries and remaining limitations.
+
 ## Smart Mix discovery metadata enrichment (V27)
 - Duplicate candidates returned by separate discovery probes now fill missing descriptive metadata from later results sharing the exact provider track ID.
 - First-known values win; conflicting known values are preserved rather than silently overwritten.

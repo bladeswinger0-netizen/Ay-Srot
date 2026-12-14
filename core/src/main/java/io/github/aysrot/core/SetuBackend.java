@@ -21,7 +21,10 @@ import io.github.aysrot.core.ResolveException.Kind;
 
 /**
  * Client for the Setu service. Wire format: one record per line, tab-separated,
- * every field percent-encoded. T=track (id, title, channel, seconds, views, upload date; the last two may be empty), S=audio, C=caption (url, language, name, auto), P=playlist (id, title, count), H=header of the preceding audio, V=video.
+ * every field percent-encoded. T=track (id, title, artist, seconds, optional views/date/channel ID;
+ * legacy 5-field and 7-field records are accepted), S=audio, C=caption (url, language, name, auto),
+ * P=playlist (id, title, count), H=header of the preceding audio, V=video, VH=header of the
+ * preceding video.
  */
 public final class SetuBackend implements Backend {
     private final String base, token;
@@ -36,7 +39,7 @@ public final class SetuBackend implements Backend {
     @Override public List<Track> search(String query, int limit) throws ResolveException {
         List<Track> out = new ArrayList<>();
         for (String[] f : get("/search?q=" + encode(query) + "&limit=" + limit)) {
-            if (f[0].equals("T") && (f.length == 5 || f.length == 7 || f.length == 8)) out.add(track(f));
+            if (isTrackRecord(f)) out.add(track(f));
         }
         return out;
     }
@@ -59,7 +62,7 @@ public final class SetuBackend implements Backend {
 
     private static List<Track> tracks(List<String[]> rows) throws ResolveException {
         List<Track> out = new ArrayList<>();
-        for (String[] f : rows) if (f[0].equals("T") && (f.length == 5 || f.length == 7 || f.length == 8)) out.add(track(f));
+        for (String[] f : rows) if (isTrackRecord(f)) out.add(track(f));
         return out;
     }
 
@@ -109,11 +112,20 @@ public final class SetuBackend implements Backend {
         return new Resolved(track, sources, videos, captions, name());
     }
 
-    private static Track track(String[] f) throws ResolveException {
-        // Views may be empty when unknown; upload date and channel ID are supplied by the server.
-        long views = !f[5].isEmpty() ? number(f[5]) : -1;
-        String date = f[6];
-        String channel = f[7];
+    private static boolean isTrackRecord(String[] f) {
+        return f != null && f.length > 0 && "T".equals(f[0])
+                && (f.length == 5 || f.length == 7 || f.length == 8);
+    }
+
+    /** Package-private so the dependency-free protocol tests cover legacy row decoding too. */
+    static Track track(String[] f) throws ResolveException {
+        if (!isTrackRecord(f)) {
+            throw new ResolveException(Kind.BROKEN, "Setu sent an invalid track record");
+        }
+        // Older bridges omitted views, upload date and/or channel identity.
+        long views = f.length >= 7 && !f[5].isEmpty() ? number(f[5]) : -1;
+        String date = f.length >= 7 ? f[6] : "";
+        String channel = f.length >= 8 ? f[7] : "";
         return new Track(f[1], f[2], f[3], number(f[4]), views, date, channel);
     }
 
@@ -266,9 +278,9 @@ public final class SetuBackend implements Backend {
 
         switch (f[0]) {
             case "T":
-                return f.length == 8
-                        && integerField(f[4])
-                        && optionalIntegerField(f[5]);
+                return (f.length == 5 && integerField(f[4]))
+                        || ((f.length == 7 || f.length == 8)
+                        && integerField(f[4]) && optionalIntegerField(f[5]));
             case "S":
                 return f.length == 4 && integerField(f[3]);
             case "C":

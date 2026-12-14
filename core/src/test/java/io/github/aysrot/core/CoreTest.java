@@ -551,6 +551,25 @@ public final class CoreTest {
                 && parsed.get(0)[3].equals("A\nB"),
                 "Setu parser preserves encoded text and validates track shape");
 
+        List<String[]> legacyFiveRows = SetuBackend.readRows(
+                new java.io.ByteArrayInputStream(
+                        "T\tabcdefghijk\tLegacy title\tLegacy artist\t61\n".getBytes(
+                                java.nio.charset.StandardCharsets.UTF_8)));
+        Track legacyFive = SetuBackend.track(legacyFiveRows.get(0));
+        check(legacyFive.title.equals("Legacy title") && legacyFive.viewCount == -1
+                        && legacyFive.uploadDate.isEmpty() && legacyFive.channelId.isEmpty(),
+                "Setu accepts legacy five-field tracks without inventing metadata");
+
+        List<String[]> legacySevenRows = SetuBackend.readRows(
+                new java.io.ByteArrayInputStream(
+                        "T\tabcdefghijk\tOlder title\tOlder artist\t62\t1234\t2024-01-02\n".getBytes(
+                                java.nio.charset.StandardCharsets.UTF_8)));
+        Track legacySeven = SetuBackend.track(legacySevenRows.get(0));
+        check(legacySeven.title.equals("Older title") && legacySeven.viewCount == 1234
+                        && legacySeven.uploadDate.equals("2024-01-02")
+                        && legacySeven.channelId.isEmpty(),
+                "Setu accepts legacy seven-field tracks without a channel ID");
+
         boolean badEscape = false;
         try {
             SetuBackend.readRows(new java.io.ByteArrayInputStream(

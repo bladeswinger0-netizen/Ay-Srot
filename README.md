@@ -16,8 +16,8 @@ AY+ Srot (स्रोत) is the complete video discovery and playback applicat
 
 **Product identity:** AY+ Srot is the whole application. Drishya is the visual/interface organ; Setu is the connectivity/service organ.
 Search, Trending discovery, topic-based Explore, local Library and Settings, video and audio-only playback,
-quality and speed, background playback with media controls, queue, autoplay, resume, save, follow,
-history, full screen and pop out. Android 8.0+.
+quality and speed, background playback with media controls, queue, resume, save, follow,
+history, full screen and pop out. Smart Music Autoplay is on by default and remains separate from ordinary video autoplay. Android 8.0+.
 No Termux is needed. To add the backup, run Setu and paste its token in Settings.
 
 Build locally: `gradle :core:jar :dhara:jar :app:assembleDebug :app:assembleRelease :app:lintRelease --no-daemon` (JDK 21, Gradle 9.6, Android SDK). CI publishes three artifacts:

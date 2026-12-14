@@ -56,6 +56,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -81,6 +82,11 @@ public final class MainActivity extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService playbackWork = boundedExecutor(2, 4, "srot-playback");
     private final ExecutorService browseWork = boundedExecutor(2, 8, "srot-browse");
+    // Discovery must never occupy playback-resolution or interactive browsing workers.
+    private final ExecutorService discoveryWork = boundedExecutor(2, 4, "srot-discovery");
+    private FutureTask<Void> initialDiscoveryTask;
+    private FutureTask<Void> smartDiscoveryTask;
+    private long discoveryGeneration;
     private final Thumbs thumbs = new Thumbs();
     private final List<Row> rows = new ArrayList<>();
     private final List<Track> queue = new ArrayList<>();
@@ -102,6 +108,10 @@ public final class MainActivity extends Activity {
             if (destroyed || player == null || !player.isPlaying()
                     || !smartMix.isActive() || library == null || !library.smartAutoplay()
                     || current == null) return;
+            if (initialDiscoveryTask != null && !initialDiscoveryTask.isDone()) {
+                main.postDelayed(this, 15_000L);
+                return;
+            }
             if (smartMix.queue().size() <= 5) replenishSmartQueue();
             main.postDelayed(this, 15_000L);
         }
@@ -111,6 +121,7 @@ public final class MainActivity extends Activity {
     private MediaController player;
     private Resolved current;
     private boolean currentFromSmartMix;
+    private String outcomeRecordedForId = "";
     private SmartMixIntent currentSmartMixIntent = SmartMixIntent.SIMILAR_TRACKS;
     // Browsing and playback are counted apart so one never cancels the other.
     private int listRequest, playRequest;
@@ -249,14 +260,17 @@ public final class MainActivity extends Activity {
 
     private final Player.Listener listener = new Player.Listener() {
         @Override public void onPlaybackStateChanged(int state) {
-            if (state == Player.STATE_ENDED && current != null
+            if (state == Player.STATE_ENDED && player != null && player.getPlayWhenReady()
+                    && current != null
                     && (!queue.isEmpty() || (library != null
                     && (smartMix.isActive() ? library.smartAutoplay() : library.autoplay())))
                     && completionGuard.claim(current.track.id)) next(false);
         }
 
         @Override public void onMediaItemTransition(MediaItem mediaItem, int reason) {
-            completionGuard.reset();
+            // Clearing the player is not a new completion identity. Reset only when a
+            // real next item is adopted so a late duplicate STATE_ENDED cannot re-advance.
+            if (mediaItem != null) completionGuard.reset();
             confirmPendingQueuePlayback();
         }
 
@@ -309,6 +323,17 @@ public final class MainActivity extends Activity {
                 status(busyMessage);
             }
         }
+    }
+
+    /** Cancel stale recommendation work without interrupting playback or interactive browsing. */
+    private void cancelDiscoveryTasks() {
+        discoveryGeneration++;
+        if (initialDiscoveryTask != null) initialDiscoveryTask.cancel(true);
+        initialDiscoveryTask = null;
+        if (smartDiscoveryTask != null) smartDiscoveryTask.cancel(true);
+        smartDiscoveryTask = null;
+        smartLifecycle.invalidate();
+        smartDiscovery.reset();
     }
 
     @Override
@@ -394,7 +419,15 @@ public final class MainActivity extends Activity {
                                 show("MORE LIKE THIS", cards(smartMix.relatedTracks(), true),
                                         smartMix.relatedTracks().isEmpty() ? "Restoring your Mix…" : "");
                                 prepareNext();
+                                if (library.smartAutoplay()) {
+                                    replenishSmartQueue();
+                                    if (player.isPlaying()) {
+                                        main.removeCallbacks(smartRefillTick);
+                                        main.postDelayed(smartRefillTick, 15_000L);
+                                    }
+                                }
                             }
+                            advanceIfPlaybackEnded();
                         });
                     } catch (ResolveException | RuntimeException e) {
                         main.post(() -> {
@@ -433,8 +466,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         destroyed = true;
-        smartLifecycle.invalidate();
-        smartDiscovery.reset();
+        cancelDiscoveryTasks();
         ++playRequest;
         pendingQueueTransaction.cancel();
         ++listRequest;
@@ -451,6 +483,7 @@ public final class MainActivity extends Activity {
         main.removeCallbacksAndMessages(null);
         playbackWork.shutdownNow();
         browseWork.shutdownNow();
+        discoveryWork.shutdownNow();
 
         // Drop cached stream resolutions and pending markers with this Activity.
         preparedTracks.clear();
@@ -970,6 +1003,7 @@ public final class MainActivity extends Activity {
         while (queue.size() > 200) queue.remove(queue.size() - 1);
         library.queueTracks(queue);
         prepareNext();
+        advanceIfPlaybackEnded();
     }
 
     private void showQueue() {
@@ -1128,6 +1162,8 @@ public final class MainActivity extends Activity {
     }
 
     private void openChannel(String channelId, String name) {
+        final String displayName = name == null || name.trim().isEmpty()
+                ? channelId : name.trim();
         int mine = ++listRequest;
         show("", new ArrayList<>(), "Loading channel…");
         submitBrowse(mine, () -> {
@@ -1153,10 +1189,10 @@ public final class MainActivity extends Activity {
                     }
                     List<Row> out = new ArrayList<>();
                     if (!l.isEmpty()) out.add(new Row("☰  Playlists", l.size() + " on this channel", null,
-                            () -> showChannelPlaylists(channelId, name, l), null));
+                            () -> showChannelPlaylists(channelId, displayName, l), null));
                     if (!v.isEmpty()) out.add(new Row("▶  Play all uploads", v.size() + " videos", null, () -> playAll(v), null));
                     out.addAll(cards(v));
-                    show("CHANNEL · " + (name.isEmpty() ? "" : name.toUpperCase(Locale.ROOT)), out, "Nothing to show for this channel.");
+                    show("CHANNEL · " + displayName.toUpperCase(Locale.ROOT), out, "Nothing to show for this channel.");
                 });
 
             }
@@ -1268,8 +1304,8 @@ public final class MainActivity extends Activity {
         currentSmartMixIntent = smartMix.intent();
         rememberCurrentMusicTrack();
         main.removeCallbacks(smartRefillTick);
-        smartLifecycle.invalidate();
-        smartDiscovery.reset();
+        cancelDiscoveryTasks();
+        outcomeRecordedForId = "";
         smartMix.setActive(music);
         library.musicSession(music);
         if (!automatic) {
@@ -1289,7 +1325,8 @@ public final class MainActivity extends Activity {
         int browsing = ++listRequest;
         final List<String> recentMusicSnapshot = music
                 ? new ArrayList<>(smartMix.playedIds()) : Collections.emptyList();
-        final io.github.aysrot.core.SmartMixIntent discoveryIntent = smartMix.intent();
+        final SmartMixIntent discoveryIntent = smartMix.intent();
+        final long discoveryGenerationAtStart = discoveryGeneration;
         current = null;
         captionIndex = -1;
         if (player != null) { player.pause(); player.stop(); player.clearMediaItems(); }
@@ -1298,81 +1335,111 @@ public final class MainActivity extends Activity {
         showMeta(t, null);
         show("", new ArrayList<>(), "Loading…");
         submitPlayback(mine, () -> {
+            final Resolved found;
+            try (SrotEngine.Lease lease = app().acquireEngine()) {
+                preparedTracks.remove(t.id);
+                found = withAlbumMetadata(lease.engine().resolve(t.id), t);
+            } catch (ResolveException e) {
+                main.post(() -> {
+                    if (mine == playRequest) status(message(e));
+                });
+                return;
+            } catch (RuntimeException e) {
+                main.post(() -> {
+                    if (mine == playRequest) status("Could not load this video. Please try again.");
+                });
+                return;
+            }
+
+            main.post(() -> {
+                if (mine != playRequest || destroyed) return;
+                current = found;
+                nowTitle.setText(found.track.title);
+                showMeta(found.track, t);
+                if (smartMix.isActive()) rememberCurrentMusicTrack();
+                library.watched(found.track);
+                labels();
+                if (pendingQueueTrack != null) {
+                    pendingQueueTransaction.begin(
+                            pendingQueueTrack, found.track.id, mine, automatic);
+                }
+                if (play(library.position(found.track.id))) {
+                    confirmPendingQueuePlayback();
+                } else {
+                    pendingQueueTransaction.cancel();
+                }
+                if (browsing == listRequest) status("");
+                startInitialDiscovery(found.track, mine, browsing, recentMusicSnapshot,
+                        discoveryIntent, discoveryGenerationAtStart);
+            });
+        }, "Playback is busy. Try again shortly.");
+    }
+
+    /**
+     * Search for related items away from playback and browsing workers. Playback state is
+     * updated even if the user has navigated elsewhere; only the visible list is guarded by
+     * the browsing request token.
+     */
+    private void startInitialDiscovery(Track sourceTrack, int playbackRequest, int browsing,
+            List<String> recentSnapshot, SmartMixIntent discoveryIntent, long generation) {
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            List<Track> more = new ArrayList<>();
             try (SrotEngine.Lease lease = app().acquireEngine()) {
                 SrotEngine engine = lease.engine();
-
-                try {
-                    // The engine owns expiry-aware caching. Never reuse a Resolved
-                    // object directly from the Activity's preparation marker.
-                    preparedTracks.remove(t.id);
-                    final Resolved resolved = engine.resolve(t.id);
-                    final Resolved found = withAlbumMetadata(resolved, t);
-                    main.post(() -> {
-                        if (mine != playRequest) return;
-                        current = found;
-                        nowTitle.setText(found.track.title);
-                        showMeta(found.track, t);
-                        if (smartMix.isActive()) rememberCurrentMusicTrack();
-                        library.watched(found.track);
-                        labels();
-                        if (pendingQueueTrack != null) {
-                            pendingQueueTransaction.begin(
-                                    pendingQueueTrack, found.track.id, mine, automatic);
-                        }
-                        if (play(library.position(found.track.id))) {
-                            confirmPendingQueuePlayback();
-                        } else {
-                            pendingQueueTransaction.cancel();
-                        }
-                        if (browsing == listRequest) status("");
-                    });
-
-                    List<Track> more = new ArrayList<>();
-                    // Probe precise and broadened queries in a stable order. Discovery is
-                    // best-effort: an unavailable probe never interrupts playback.
-                    for (String discoveryQuery :
-                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(found.track, discoveryIntent)) {
-                        if (freshRecommendationCount(more, found.track.id, recentMusicSnapshot) >= 12
-                                || more.size() >= 60) break;
-                        try {
-                            List<Track> batch = engine.search(discoveryQuery, 20);
-                            if (batch != null) {
-                                for (Track candidate : batch) {
-                                    if (candidate != null && more.size() < 60) more.add(candidate);
-                                }
+                for (String discoveryQuery :
+                        io.github.aysrot.core.SmartMixDiscoveryPlan.queries(sourceTrack, discoveryIntent)) {
+                    if (Thread.currentThread().isInterrupted()) return null;
+                    if (freshRecommendationCount(more, sourceTrack.id, recentSnapshot) >= 12
+                            || more.size() >= 60) break;
+                    try {
+                        List<Track> batch = engine.search(discoveryQuery, 20);
+                        if (batch != null) {
+                            for (Track candidate : batch) {
+                                if (candidate != null && more.size() < 60) more.add(candidate);
                             }
-                        } catch (ResolveException ignored) {
-                            // A recommendation failure must never interrupt successful playback.
                         }
+                    } catch (ResolveException ignored) {
+                        // A recommendation failure must never interrupt successful playback.
                     }
-
-                    List<Track> others = new ArrayList<>();
-                    List<String> seen = new ArrayList<>();
-                    for (Track candidate : more) {
-                        if (candidate == null || candidate.id == null || candidate.id.isEmpty()
-                                || candidate.id.equals(found.track.id) || seen.contains(candidate.id)) continue;
-                        seen.add(candidate.id);
-                        others.add(candidate);
-                    }
-
-                    List<Track> recommendations = others;
-                    main.post(() -> {
-                        if (mine != playRequest || browsing != listRequest) return;
-                        smartMix.replaceRelated(recommendations);
-                        if (smartMix.isActive() && library.smartAutoplay()) addSmartTracks(recommendations);
-                        saveSmartMixState();
-                        prepareNext();
-                        show("MORE LIKE THIS", cards(recommendations, smartMix.isActive()),
-                                recommendations.isEmpty() ? "No related videos found." : "");
-                    });
-                } catch (ResolveException e) {
-                    main.post(() -> {
-                        if (mine == playRequest) status(message(e));
-                    });
                 }
-
+            } catch (RuntimeException ignored) {
+                // Discovery is optional; current playback continues uninterrupted.
             }
-        }, "Playback is busy. Try again shortly.");
+
+            if (Thread.currentThread().isInterrupted()) return null;
+            List<Track> recommendations = new ArrayList<>();
+            Set<String> seen = new java.util.HashSet<>();
+            for (Track candidate : more) {
+                if (candidate == null || candidate.id == null || candidate.id.isEmpty()
+                        || candidate.id.equals(sourceTrack.id) || !seen.add(candidate.id)) continue;
+                recommendations.add(candidate);
+            }
+
+            final List<Track> results = recommendations;
+            main.post(() -> {
+                if (destroyed || playbackRequest != playRequest
+                        || generation != discoveryGeneration) return;
+                smartMix.replaceRelated(results);
+                if (smartMix.isActive() && library.smartAutoplay()) {
+                    addSmartTracks(results);
+                } else {
+                    saveSmartMixState();
+                    prepareNext();
+                }
+                if (browsing == listRequest) {
+                    show("MORE LIKE THIS", cards(results, smartMix.isActive()),
+                            results.isEmpty() ? "No related videos found." : "");
+                }
+                advanceIfPlaybackEnded();
+            });
+            return null;
+        });
+        initialDiscoveryTask = task;
+        try {
+            discoveryWork.execute(task);
+        } catch (RejectedExecutionException e) {
+            if (initialDiscoveryTask == task) initialDiscoveryTask = null;
+        }
     }
 
     private void confirmPendingQueuePlayback() {
@@ -1425,9 +1492,12 @@ public final class MainActivity extends Activity {
             VideoSource video = wanted == 0 ? null : current.video(wanted);
             AudioSource audio = current.best(256);
 
-            if (video == null && audio == null) {
-                VideoSource only = current.video(720);
-                video = only;
+            if (wanted == 0 && audio == null) {
+                status("Audio-only playback is unavailable for this video.");
+                return false;
+            }
+            if (wanted != 0 && video == null && audio == null) {
+                video = current.video(720);
             }
             if (video == null && audio == null) {
                 status("No playable format for this video.");
@@ -1536,66 +1606,72 @@ public final class MainActivity extends Activity {
         final Track sourceTrack = current.track;
         final String trackId = sourceTrack.id;
         final List<String> recentSnapshot = new ArrayList<>(smartMix.playedIds());
-        final io.github.aysrot.core.SmartMixIntent discoveryIntent = smartMix.intent();
+        final SmartMixIntent discoveryIntent = smartMix.intent();
         final io.github.aysrot.core.SmartMixLifecycle.Token lifecycleToken =
                 smartLifecycle.begin(playbackRequest, trackId, discoveryIntent);
 
-        try {
-            browseWork.execute(() -> {
-                List<io.github.aysrot.core.SmartDiscoveryQualityRanker.ProbeBatch> probes =
-                        new ArrayList<>();
-                List<Track> discovered = new ArrayList<>();
-                try (SrotEngine.Lease lease = app().acquireEngine()) {
-                    SrotEngine engine = lease.engine();
-                    List<String> excluded = new ArrayList<>(recentSnapshot);
-                    excluded.add(trackId);
-                    for (String discoveryQuery :
-                            io.github.aysrot.core.SmartMixDiscoveryPlan.queries(sourceTrack, discoveryIntent)) {
-                        try {
-                            List<Track> batch = engine.search(discoveryQuery, 20);
-                            if (batch == null || batch.isEmpty()) continue;
-                            List<Track> eligible = new ArrayList<>();
-                            for (Track candidate : batch) {
-                                if (candidate == null || candidate.id == null || candidate.id.isEmpty()
-                                        || excluded.contains(candidate.id)) continue;
-                                eligible.add(candidate);
-                            }
-                            if (!eligible.isEmpty()) {
-                                probes.add(new io.github.aysrot.core.SmartDiscoveryQualityRanker.ProbeBatch(
-                                        discoveryQuery, eligible, sourceTrack));
-                            }
-                        } catch (ResolveException ignored) {
-                            // A failed probe does not suppress the remaining discovery paths.
+        FutureTask<Void> task = new FutureTask<>(() -> {
+            List<io.github.aysrot.core.SmartDiscoveryQualityRanker.ProbeBatch> probes =
+                    new ArrayList<>();
+            List<Track> discovered = new ArrayList<>();
+            try (SrotEngine.Lease lease = app().acquireEngine()) {
+                SrotEngine engine = lease.engine();
+                List<String> excluded = new ArrayList<>(recentSnapshot);
+                excluded.add(trackId);
+                for (String discoveryQuery :
+                        io.github.aysrot.core.SmartMixDiscoveryPlan.queries(sourceTrack, discoveryIntent)) {
+                    if (Thread.currentThread().isInterrupted()) return null;
+                    try {
+                        List<Track> batch = engine.search(discoveryQuery, 20);
+                        if (batch == null || batch.isEmpty()) continue;
+                        List<Track> eligible = new ArrayList<>();
+                        for (Track candidate : batch) {
+                            if (candidate == null || candidate.id == null || candidate.id.isEmpty()
+                                    || excluded.contains(candidate.id)) continue;
+                            eligible.add(candidate);
                         }
+                        if (!eligible.isEmpty()) {
+                            probes.add(new io.github.aysrot.core.SmartDiscoveryQualityRanker.ProbeBatch(
+                                    discoveryQuery, eligible, sourceTrack));
+                        }
+                    } catch (ResolveException ignored) {
+                        // A failed probe does not suppress the remaining discovery paths.
                     }
-                    discovered = io.github.aysrot.core.SmartDiscoveryQualityRanker.rank(
-                            sourceTrack, probes, recentSnapshot, 24, 2);
-                    discovered = io.github.aysrot.core.SmartDiscoveryExplorer.interleave(
-                            discovered, 24, 5);
-                } catch (RuntimeException ignored) {
-                    // Discovery is optional; current playback continues uninterrupted.
                 }
+                discovered = io.github.aysrot.core.SmartDiscoveryQualityRanker.rank(
+                        sourceTrack, probes, recentSnapshot, 24, 2);
+                discovered = io.github.aysrot.core.SmartDiscoveryExplorer.interleave(
+                        discovered, 24, 5);
+            } catch (RuntimeException ignored) {
+                // Discovery is optional; current playback continues uninterrupted.
+            }
 
-                final List<Track> results = discovered;
-                main.post(() -> {
-                    if (!smartDiscovery.isCurrent(request)) return;
-                    List<Track> fresh = smartDiscovery.complete(request, results, 24);
-                    if (destroyed || playbackRequest != playRequest || current == null
-                            || !trackId.equals(current.track.id) || !smartMix.isActive()
-                            || library == null || !library.smartAutoplay()
-                            || !smartLifecycle.isCurrent(lifecycleToken, playRequest,
-                            current.track.id, smartMix.intent(), smartMix.isActive(),
-                            library.smartAutoplay())) return;
-                    smartMix.appendRelated(fresh);
-                    addSmartTracks(fresh);
-                    saveSmartMixState();
-                });
+            if (Thread.currentThread().isInterrupted()) return null;
+            final List<Track> results = discovered;
+            main.post(() -> {
+                if (!smartDiscovery.isCurrent(request)) return;
+                List<Track> fresh = smartDiscovery.complete(request, results, 24);
+                if (destroyed || playbackRequest != playRequest || current == null
+                        || !trackId.equals(current.track.id) || !smartMix.isActive()
+                        || library == null || !library.smartAutoplay()
+                        || !smartLifecycle.isCurrent(lifecycleToken, playRequest,
+                        current.track.id, smartMix.intent(), smartMix.isActive(),
+                        library.smartAutoplay())) return;
+                smartMix.appendRelated(fresh);
+                addSmartTracks(fresh);
+                saveSmartMixState();
+                advanceIfPlaybackEnded();
             });
+            return null;
+        });
+        smartDiscoveryTask = task;
+        try {
+            discoveryWork.execute(task);
         } catch (RejectedExecutionException ignored) {
+            if (smartDiscoveryTask == task) smartDiscoveryTask = null;
             smartDiscovery.fail(request);
         }
     }
-
 
     private void addSmartTracks(List<Track> candidates) {
         if (candidates == null) return;
@@ -1682,8 +1758,19 @@ public final class MainActivity extends Activity {
         }
     }
 
+    /** Resume an automatic handoff when recommendations arrive after the track has ended. */
+    private void advanceIfPlaybackEnded() {
+        if (destroyed || player == null || current == null || library == null
+                || !player.getPlayWhenReady() || player.getPlaybackState() != Player.STATE_ENDED) {
+            return;
+        }
+        boolean automatic = smartMix.isActive() ? library.smartAutoplay() : library.autoplay();
+        if (!queue.isEmpty() || automatic) next(false);
+    }
+
     private void next(boolean userSkip) {
-        if (smartMix.isActive() && current != null && library != null) {
+        if (smartMix.isActive() && current != null && library != null
+                && !current.track.id.equals(outcomeRecordedForId)) {
             boolean nearCompletion = !userSkip;
             boolean earlySkip = false;
             if (userSkip && player != null && current.track.durationSeconds > 0) {
@@ -1696,6 +1783,7 @@ public final class MainActivity extends Activity {
             if (currentFromSmartMix) {
                 library.recordSmartMixIntentOutcome(currentSmartMixIntent, nearCompletion);
             }
+            outcomeRecordedForId = current.track.id;
         }
         currentFromSmartMix = false;
         // Explicitly queued tracks always take priority.
@@ -1740,8 +1828,7 @@ public final class MainActivity extends Activity {
     private void close() {
         if (fullscreen) setFullscreen(false);
         main.removeCallbacks(smartRefillTick);
-        smartLifecycle.invalidate();
-        smartDiscovery.reset();
+        cancelDiscoveryTasks();
         rememberCurrentMusicTrack();
         remember();
         smartMix.setActive(false);
@@ -1871,7 +1958,11 @@ public final class MainActivity extends Activity {
                     if (which == 0) chooseQuality();
                     else if (which == 1) chooseSpeed();
                     else if (which == 2) { if (current.captions.isEmpty()) toast("This video has no captions"); else chooseCaptions(); }
-                    else if (which == 3) { library.autoplay(!library.autoplay()); choosePlaybackSettings(); }
+                    else if (which == 3) {
+                        library.autoplay(!library.autoplay());
+                        advanceIfPlaybackEnded();
+                        choosePlaybackSettings();
+                    }
                     else if (which == 4) { loop = !loop; player.setRepeatMode(loop ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF); choosePlaybackSettings(); }
                     else chooseSleep();
                 }).show();
@@ -1931,15 +2022,15 @@ public final class MainActivity extends Activity {
                         smartMix.setIntent(selected);
                         mixIntent.setText(getString(R.string.smart_mix_intent, selected.label()));
                         intentAdvice.setText(smartMixIntentAdvice());
-                        smartLifecycle.invalidate();
-                        smartDiscovery.reset();
+                        cancelDiscoveryTasks();
                         smartMix.clearRecommendations();
                         saveSmartMixState();
-                        if (smartMix.isActive() && library.smartAutoplay()
-                                && player != null && player.isPlaying()) {
+                        if (smartMix.isActive() && library.smartAutoplay() && player != null) {
                             main.removeCallbacks(smartRefillTick);
                             replenishSmartQueue();
-                            main.postDelayed(smartRefillTick, 15_000L);
+                            if (player.isPlaying()) main.postDelayed(smartRefillTick, 15_000L);
+                        } else {
+                            advanceIfPlaybackEnded();
                         }
                         dialog.dismiss();
                     }).setNegativeButton("Cancel", null).show();
@@ -1975,19 +2066,23 @@ public final class MainActivity extends Activity {
                         library.autoplay(autoplay.isChecked());
                         boolean smartEnabled = smartAutoplay.isChecked();
                         library.smartAutoplay(smartEnabled);
-                        smartLifecycle.invalidate();
-                        smartDiscovery.reset();
+                        cancelDiscoveryTasks();
                         if (smartEnabled) {
-                            if (smartMix.isActive() && player != null && player.isPlaying()) {
-                                main.removeCallbacks(smartRefillTick);
-                                main.postDelayed(smartRefillTick, 15_000L);
+                            if (smartMix.isActive() && player != null) {
+                                replenishSmartQueue();
+                                if (player.isPlaying()) {
+                                    main.removeCallbacks(smartRefillTick);
+                                    main.postDelayed(smartRefillTick, 15_000L);
+                                }
                             }
                         } else {
                             main.removeCallbacks(smartRefillTick);
                             smartMix.queue().clear();
+                            saveSmartMixState();
                         }
                         if (!oldToken.equals(newToken)) app().rebuildEngine();
                         labels();
+                        advanceIfPlaybackEnded();
                     } catch (RuntimeException e) {
                         toast("Could not securely save the backup token.");
                     }
